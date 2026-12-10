@@ -1,0 +1,19 @@
+{
+  "expo": {
+    "name": "Blob",
+    "slug": "blob",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "icon": "./assets/blob-logo.png",
+    "android": {
+      "package": "com.blob.app",
+      "adaptiveIcon": { "foregroundImage": "./assets/blob-logo.png", "backgroundColor": "#ffffff" },
+      "permissions": ["CAMERA", "ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION"]
+    },
+    "plugins": [
+      ["expo-camera", { "cameraPermission": "Blob folosește camera pentru a scana zone și deșeuri." }],
+      ["expo-location", { "locationWhenInUsePermission": "Locația este folosită pentru scorul ecologic al zonei și hartă." }]
+    ]
+  }
+}
