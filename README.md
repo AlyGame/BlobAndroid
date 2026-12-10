@@ -1,23 +1,20 @@
-# Blob for Android (Expo)
+# Blob (Web)
 
-Native Android app recreated in React Native + Expo, based on the iOS Blob interface.
+Waste scanning, eco score monitoring, and community map application, migrated from the original React Native + Expo (`AlyGame/BlobAndroid`) codebase to Vite + React + TypeScript.
 
 ## Run
 
 ```sh
 npm install
-npx expo start
+npm run dev
 ```
 
-Press `a` in the Expo terminal or run `npm run android` with an Android emulator/device connected.
+The development server runs on port `3000` (`0.0.0.0`).
 
-## Android release
+## Features
 
-Configure an EAS project and build an Android App Bundle:
-
-```sh
-npx eas build:configure
-npx eas build --platform android --profile production
-```
-
-The app currently keeps the profile and scan history on-device. The iOS app's CloudKit sync, passkeys and Core ML model are Apple-specific; this build provides a local camera capture flow and a clearly separate lightweight demo score until a cross-platform backend and mobile ML model are connected.
+- Bilingual onboarding & profile setup (`ro` / `en`) persisted in `localStorage`
+- Eco Score & Activity dashboard with recent scans
+- Camera capture modal (`getUserMedia` + photo upload / demo fallback) and scan result bottom sheet
+- Interactive Leaflet community map with category filters (`All`, `Yours`, `Community`) and geolocation centering
+- Profile settings with Automatic / Light / Dark appearance, notifications toggle, language switcher, sign out, and account reset

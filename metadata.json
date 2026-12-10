@@ -1,0 +1,8 @@
+{
+  "name": "Blob",
+  "description": "Scan waste, monitor your eco score, and actively contribute to a cleaner community.",
+  "requestFramePermissions": [
+    "camera",
+    "geolocation"
+  ]
+}

@@ -1,0 +1,196 @@
+@import "tailwindcss";
+@import "maplibre-gl/dist/maplibre-gl.css";
+@import "leaflet/dist/leaflet.css";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Plus Jakarta Sans", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overscroll-behavior-y: none;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* MapLibre & Leaflet Apple-Maps-like Polish */
+.maplibregl-map,
+.leaflet-container {
+  background: #f0efe9;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Plus Jakarta Sans", system-ui, sans-serif;
+}
+
+.dark .maplibregl-map,
+.dark .leaflet-container {
+  background: #1a1d1b;
+}
+
+.maplibregl-ctrl-bottom-left,
+.maplibregl-ctrl-bottom-right {
+  bottom: 92px !important;
+}
+
+.maplibregl-ctrl-bottom-left {
+  left: 8px !important;
+}
+
+.maplibregl-ctrl-attrib {
+  font: 10px -apple-system, BlinkMacSystemFont, "Plus Jakarta Sans", sans-serif !important;
+  background: rgba(255, 255, 255, 0.72) !important;
+  backdrop-filter: blur(8px);
+  border-radius: 8px !important;
+  color: #555 !important;
+}
+
+.dark .maplibregl-ctrl-attrib {
+  background: rgba(28, 28, 30, 0.78) !important;
+  color: #a1a1a6 !important;
+}
+
+.maplibregl-ctrl-attrib a,
+.leaflet-control-attribution a {
+  color: inherit !important;
+}
+
+.leaflet-control-attribution {
+  font: 10px -apple-system, BlinkMacSystemFont, "Plus Jakarta Sans", sans-serif !important;
+  background: rgba(255, 255, 255, 0.72) !important;
+  backdrop-filter: blur(8px);
+  border-radius: 6px 0 0 0;
+  padding: 2px 6px !important;
+  color: #555 !important;
+}
+
+.dark .leaflet-control-attribution {
+  background: rgba(28, 28, 30, 0.78) !important;
+  color: #a1a1a6 !important;
+}
+
+.leaflet-bottom {
+  bottom: 92px !important;
+}
+
+.leaflet-left {
+  left: 8px !important;
+}
+
+/* Native-style iOS spring animations */
+@keyframes blobScreenIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes sheetSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes modalPopIn {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes scanSweep {
+  0% {
+    transform: translateY(-48px);
+    opacity: 0.2;
+  }
+  50% {
+    opacity: 0.95;
+  }
+  100% {
+    transform: translateY(48px);
+    opacity: 0.2;
+  }
+}
+
+@keyframes shakeX {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-6px); }
+  40% { transform: translateX(6px); }
+  60% { transform: translateX(-4px); }
+  80% { transform: translateX(4px); }
+}
+
+.tab-enter {
+  animation: blobScreenIn 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sheet-enter {
+  animation: sheetSlideUp 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dialog-enter {
+  animation: modalPopIn 220ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.scan-beam {
+  animation: scanSweep 2.1s ease-in-out infinite alternate;
+}
+
+.shake-error {
+  animation: shakeX 360ms ease-in-out;
+}
+
+/* Custom iOS Dot Marker */
+.blob-map-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 3px solid #ffffff;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28);
+  transition: transform 180ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.blob-map-dot:hover {
+  transform: scale(1.18);
+}
+
+.blob-user-pulse {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #28CD41;
+  border: 3px solid #ffffff;
+  box-shadow: 0 0 0 6px rgba(40, 205, 65, 0.22), 0 3px 10px rgba(0, 0, 0, 0.25);
+}
+
+/* Hide scrollbars while keeping smooth native scroll */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
