@@ -71,6 +71,7 @@ import {
 import { PortalAuthView } from './components/PortalAuthView';
 import { PartnerDashboard } from './components/PartnerDashboard';
 import { AdminDashboard } from './components/AdminDashboard';
+import { isIOSDevice } from './utils/platform';
 
 const VALID_TABS: ReadonlySet<Tab> = new Set(['scan', 'map', 'rewards', 'profile']);
 
@@ -224,6 +225,7 @@ export default function App() {
   useEffect(() => {
     const root = document.documentElement;
     root.setAttribute('data-theme', isDark ? 'dark' : 'light');
+    root.setAttribute('data-platform', isIOSDevice() ? 'ios' : 'web');
     if (isDark) {
       root.classList.add('dark');
     } else {
@@ -844,7 +846,13 @@ export default function App() {
           </div>
         ) : (
           <>
-            <main className="no-scrollbar relative min-h-0 flex-1 overflow-y-auto">
+            <main
+              className={
+                tab === 'map'
+                  ? 'relative flex min-h-0 flex-1 flex-col overflow-hidden'
+                  : 'no-scrollbar relative min-h-0 flex-1 overflow-y-auto'
+              }
+            >
               {tab === 'scan' && (
                 <ScanView
                   name={name}
@@ -929,7 +937,7 @@ export default function App() {
             {/* Floating Glisse Liquid Glass Tab Bar */}
             <div className="blob-tabbar-dock">
               <TabBar
-                aria-label="Primary"
+                aria-label={language === 'ro' ? 'Navigare principală' : 'Primary navigation'}
                 className="blob-tab-bar"
                 value={tab}
                 onValueChange={(next) => {

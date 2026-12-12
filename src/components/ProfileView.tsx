@@ -79,7 +79,10 @@ export function ProfileView({
   };
 
   return (
-    <div className="tab-enter blob-scroll-pad flex flex-col gap-[20px] px-[20px] pt-[16px]">
+    <div
+      className="tab-enter blob-scroll-pad flex flex-col gap-[20px] px-[20px]"
+      style={{ paddingTop: 'calc(16px + env(safe-area-inset-top, 0px))' }}
+    >
       <h1
         className="text-[34px] leading-[1.15] font-bold tracking-[-0.8px]"
         style={{ color: colors.text }}
@@ -143,7 +146,7 @@ export function ProfileView({
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
-          className="mt-[2px] flex min-h-[36px] items-center justify-center rounded-full px-[12px] text-[14px] font-medium transition-opacity active:opacity-65"
+          className="mt-[2px] flex min-h-[44px] items-center justify-center rounded-full px-[14px] text-[14px] font-medium transition-opacity active:opacity-65"
           style={{ color: IOS_BLUE }}
         >
           {avatarDataUrl ? t.changePhoto : t.addPhoto}

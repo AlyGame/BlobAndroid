@@ -10,18 +10,11 @@ export const copy: Record<
   {
     welcome: string;
     subtitle: string;
-    profileSetup: string;
     language: string;
     languageName: string;
     firstName: string;
-    username: string;
-    passwordHint: string;
-    confirmPassword: string;
-    continue: string;
-    passwordMismatch: string;
     passwordShort: string;
     nameShort: string;
-    usernameShort: string;
     scan: string;
     map: string;
     rewardsTab: string;
@@ -70,7 +63,6 @@ export const copy: Record<
     noCamera: string;
     uploadPhoto: string;
     scanning: string;
-    cloudkitTitle: string;
     cloudkitSubtitle: string;
     cloudkitConnected: string;
     cloudkitLocalOnly: string;
@@ -192,18 +184,11 @@ export const copy: Record<
     welcome: 'Bine ai venit pe Blob',
     subtitle:
       'Scanează deșeurile, monitorizează eco score-ul și contribuie activ la o comunitate mai curată.',
-    profileSetup: 'CONFIGURARE PROFIL',
     language: 'Limbă',
     languageName: 'Română',
     firstName: 'Prenume',
-    username: 'Nume de utilizator',
-    passwordHint: 'Parolă (min. 6 caractere)',
-    confirmPassword: 'Confirmă parola',
-    continue: 'Continuă',
-    passwordMismatch: 'Parolele nu coincid.',
     passwordShort: 'Parola trebuie să aibă cel puțin 6 caractere.',
     nameShort: 'Introdu prenumele (cel puțin 2 caractere).',
-    usernameShort: 'Numele de utilizator trebuie să aibă cel puțin 3 caractere.',
     scan: 'Scanare',
     map: 'Hartă',
     rewardsTab: 'Recompense',
@@ -252,7 +237,6 @@ export const copy: Record<
     noCamera: 'Permite accesul la cameră sau încarcă o fotografie pentru scanare.',
     uploadPhoto: 'Încarcă fotografie',
     scanning: 'Se analizează zona...',
-    cloudkitTitle: 'Sincronizare Apple CloudKit',
     cloudkitSubtitle:
       'Conectează un container Apple CloudKit JS pentru sincronizare nativă între iOS, Android și Web.',
     cloudkitConnected: 'Conectat la CloudKit',
@@ -374,18 +358,11 @@ export const copy: Record<
     welcome: 'Welcome to Blob',
     subtitle:
       'Scan waste, monitor your eco score, and actively contribute to a cleaner community.',
-    profileSetup: 'PROFILE SETUP',
     language: 'Language',
     languageName: 'English',
     firstName: 'First Name',
-    username: 'Username',
-    passwordHint: 'Password (min. 6 characters)',
-    confirmPassword: 'Confirm password',
-    continue: 'Continue',
-    passwordMismatch: 'Passwords do not match.',
     passwordShort: 'Password must be at least 6 characters.',
     nameShort: 'Enter your first name (at least 2 characters).',
-    usernameShort: 'Username must be at least 3 characters.',
     scan: 'Scan',
     map: 'Map',
     rewardsTab: 'Rewards',
@@ -434,7 +411,6 @@ export const copy: Record<
     noCamera: 'Allow camera access or upload a photo to scan.',
     uploadPhoto: 'Upload photo',
     scanning: 'Analyzing area...',
-    cloudkitTitle: 'Apple CloudKit Sync',
     cloudkitSubtitle:
       'Connect an Apple CloudKit JS container for native cross-platform sync across iOS, Android, and Web.',
     cloudkitConnected: 'Connected to CloudKit',

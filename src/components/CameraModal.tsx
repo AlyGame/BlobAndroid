@@ -171,12 +171,15 @@ export function CameraModal({ open, language, onClose, onCaptured }: Props) {
       )}
 
       {/* Top Controls */}
-      <div className="relative z-10 flex items-center justify-between px-[20px] pt-[24px]">
+      <div
+        className="relative z-10 flex items-center justify-between px-[20px]"
+        style={{ paddingTop: 'calc(18px + env(safe-area-inset-top, 0px))' }}
+      >
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
           aria-label={t.uploadPhoto}
-          className="flex h-[40px] items-center gap-1.5 rounded-full bg-black/40 px-3.5 text-[13px] font-medium text-white backdrop-blur-md transition-opacity active:opacity-75"
+          className="flex h-[44px] items-center gap-1.5 rounded-full bg-black/40 px-4 text-[13px] font-medium text-white backdrop-blur-md transition-opacity active:opacity-75"
         >
           <ImagePlus size={16} color={GREEN} />
           <span>{t.uploadPhoto}</span>
@@ -186,14 +189,17 @@ export function CameraModal({ open, language, onClose, onCaptured }: Props) {
           type="button"
           onClick={onClose}
           aria-label={t.close}
-          className="flex h-[40px] w-[40px] items-center justify-center rounded-full bg-black/40 backdrop-blur-md transition-opacity active:opacity-75"
+          className="flex h-[44px] w-[44px] items-center justify-center rounded-full bg-black/40 backdrop-blur-md transition-opacity active:opacity-75"
         >
           <X size={21} color="#FFFFFF" />
         </button>
       </div>
 
       {/* Bottom Shutter Bar */}
-      <div className="relative z-10 flex flex-col items-center pb-[46px]">
+      <div
+        className="relative z-10 flex flex-col items-center"
+        style={{ paddingBottom: 'calc(34px + env(safe-area-inset-bottom, 0px))' }}
+      >
         <button
           type="button"
           onClick={captureVideoFrame}

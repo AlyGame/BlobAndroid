@@ -4,6 +4,9 @@ import {
   LngLatBounds,
   Map as MapLibreMap,
   Marker as MapLibreMarker,
+  NavigationControl,
+  ScaleControl,
+  type StyleSpecification,
 } from 'maplibre-gl';
 import type { Language, MapFilter, Report } from '../types';
 
@@ -41,6 +44,215 @@ type Props = {
 // Apple Maps-inspired cartographic vector styles (no OpenStreetMap raster tiles or fallback)
 const APPLE_VECTOR_LIGHT = 'https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json';
 const APPLE_VECTOR_DARK = 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json';
+
+function buildOfflineAppleVectorStyle(dark: boolean): StyleSpecification {
+  const landBg = dark ? '#1A1D1B' : '#EFECE4';
+  const parkFill = dark ? '#1F3326' : '#CFE9CA';
+  const waterColor = dark ? '#182C3C' : '#A9D6F5';
+  const roadMajor = dark ? '#383C3A' : '#FFFFFF';
+  const roadCasing = dark ? '#272A28' : '#DCD8CE';
+
+  return {
+    version: 8,
+    sources: {
+      'apple-offline-parks': {
+        type: 'geojson',
+        data: {
+          type: 'FeatureCollection',
+          features: [
+            {
+              type: 'Feature',
+              properties: {},
+              geometry: {
+                type: 'Polygon',
+                coordinates: [
+                  [
+                    [26.074, 44.462],
+                    [26.091, 44.462],
+                    [26.091, 44.477],
+                    [26.074, 44.477],
+                    [26.074, 44.462],
+                  ],
+                ],
+              },
+            },
+            {
+              type: 'Feature',
+              properties: {},
+              geometry: {
+                type: 'Polygon',
+                coordinates: [
+                  [
+                    [26.085, 44.432],
+                    [26.095, 44.432],
+                    [26.095, 44.438],
+                    [26.085, 44.438],
+                    [26.085, 44.432],
+                  ],
+                ],
+              },
+            },
+            {
+              type: 'Feature',
+              properties: {},
+              geometry: {
+                type: 'Polygon',
+                coordinates: [
+                  [
+                    [-122.495, 37.764],
+                    [-122.454, 37.764],
+                    [-122.454, 37.775],
+                    [-122.495, 37.775],
+                    [-122.495, 37.764],
+                  ],
+                ],
+              },
+            },
+          ],
+        },
+      },
+      'apple-offline-water': {
+        type: 'geojson',
+        data: {
+          type: 'FeatureCollection',
+          features: [
+            {
+              type: 'Feature',
+              properties: {},
+              geometry: {
+                type: 'LineString',
+                coordinates: [
+                  [26.04, 44.442],
+                  [26.075, 44.437],
+                  [26.102, 44.429],
+                  [26.14, 44.416],
+                ],
+              },
+            },
+            {
+              type: 'Feature',
+              properties: {},
+              geometry: {
+                type: 'Polygon',
+                coordinates: [
+                  [
+                    [-122.52, 37.805],
+                    [-122.36, 37.805],
+                    [-122.36, 37.84],
+                    [-122.52, 37.84],
+                    [-122.52, 37.805],
+                  ],
+                ],
+              },
+            },
+          ],
+        },
+      },
+      'apple-offline-roads': {
+        type: 'geojson',
+        data: {
+          type: 'FeatureCollection',
+          features: [
+            {
+              type: 'Feature',
+              properties: {},
+              geometry: {
+                type: 'LineString',
+                coordinates: [
+                  [26.05, 44.436],
+                  [26.15, 44.436],
+                ],
+              },
+            },
+            {
+              type: 'Feature',
+              properties: {},
+              geometry: {
+                type: 'LineString',
+                coordinates: [
+                  [26.098, 44.405],
+                  [26.098, 44.485],
+                ],
+              },
+            },
+            {
+              type: 'Feature',
+              properties: {},
+              geometry: {
+                type: 'LineString',
+                coordinates: [
+                  [26.065, 44.415],
+                  [26.135, 44.468],
+                ],
+              },
+            },
+            {
+              type: 'Feature',
+              properties: {},
+              geometry: {
+                type: 'LineString',
+                coordinates: [
+                  [-122.46, 37.775],
+                  [-122.38, 37.795],
+                ],
+              },
+            },
+            {
+              type: 'Feature',
+              properties: {},
+              geometry: {
+                type: 'LineString',
+                coordinates: [
+                  [-122.42, 37.745],
+                  [-122.41, 37.81],
+                ],
+              },
+            },
+          ],
+        },
+      },
+    },
+    layers: [
+      {
+        id: 'background',
+        type: 'background',
+        paint: { 'background-color': landBg },
+      },
+      {
+        id: 'parks',
+        type: 'fill',
+        source: 'apple-offline-parks',
+        paint: { 'fill-color': parkFill, 'fill-opacity': 0.9 },
+      },
+      {
+        id: 'water-line',
+        type: 'line',
+        source: 'apple-offline-water',
+        filter: ['==', '$type', 'LineString'],
+        paint: { 'line-color': waterColor, 'line-width': 12 },
+      },
+      {
+        id: 'water-poly',
+        type: 'fill',
+        source: 'apple-offline-water',
+        filter: ['==', '$type', 'Polygon'],
+        paint: { 'fill-color': waterColor },
+      },
+      {
+        id: 'road-casing',
+        type: 'line',
+        source: 'apple-offline-roads',
+        paint: { 'line-color': roadCasing, 'line-width': 9 },
+      },
+      {
+        id: 'road-core',
+        type: 'line',
+        source: 'apple-offline-roads',
+        paint: { 'line-color': roadMajor, 'line-width': 6 },
+      },
+    ],
+  };
+}
 
 declare global {
   interface Window {
@@ -88,6 +300,7 @@ declare global {
         options?: {
           color?: string;
           glyphColor?: string;
+          glyphText?: string;
           title?: string;
           subtitle?: string;
           data?: unknown;
@@ -182,6 +395,17 @@ function getReportPinColor(report: Report): string {
   return '#FF3B30';
 }
 
+function getReportHaloColors(report: Report): { fill: string; border: string } {
+  const isClean = report.status === 'cleaned' || report.score <= 4;
+  if (isClean) {
+    return { fill: 'rgba(40, 205, 65, 0.16)', border: 'rgba(40, 205, 65, 0.38)' };
+  }
+  if (report.score <= 7) {
+    return { fill: 'rgba(255, 159, 10, 0.18)', border: 'rgba(255, 159, 10, 0.42)' };
+  }
+  return { fill: 'rgba(255, 59, 48, 0.18)', border: 'rgba(255, 59, 48, 0.42)' };
+}
+
 export function AppleMapView({
   reports,
   allReports,
@@ -200,6 +424,7 @@ export function AppleMapView({
   const vectorMarkersRef = useRef<MapLibreMarker[]>([]);
   const userMarkerRef = useRef<MapLibreMarker | null>(null);
   const currentStyleRef = useRef<string>(isDark ? APPLE_VECTOR_DARK : APPLE_VECTOR_LIGHT);
+  const offlineFallbackRef = useRef<boolean>(false);
 
   const props = {
     mapType: mapProperties?.mapType ?? 'standard',
@@ -226,6 +451,7 @@ export function AppleMapView({
       if (cancelled || !containerRef.current || vectorMapRef.current) return;
       const styleUrl = isDark ? APPLE_VECTOR_DARK : APPLE_VECTOR_LIGHT;
       currentStyleRef.current = styleUrl;
+      offlineFallbackRef.current = false;
 
       const map = new MapLibreMap({
         container: containerRef.current,
@@ -250,6 +476,42 @@ export function AppleMapView({
         'bottom-left'
       );
 
+      if (props.showsCompass) {
+        map.addControl(
+          new NavigationControl({ showCompass: true, showZoom: false, visualizePitch: true }),
+          'top-right'
+        );
+      }
+
+      if (props.showsScale) {
+        map.addControl(new ScaleControl({ maxWidth: 84, unit: 'metric' }), 'bottom-left');
+      }
+
+      let styleLoaded = false;
+      const activateOfflineAppleCanvas = () => {
+        if (cancelled || offlineFallbackRef.current) return;
+        offlineFallbackRef.current = true;
+        map.setStyle(buildOfflineAppleVectorStyle(isDark));
+      };
+
+      map.once('load', () => {
+        styleLoaded = true;
+      });
+      map.once('styledata', () => {
+        styleLoaded = true;
+      });
+      map.on('error', () => {
+        if (!styleLoaded) {
+          activateOfflineAppleCanvas();
+        }
+      });
+
+      const offlineTimer = window.setTimeout(() => {
+        if (!styleLoaded) {
+          activateOfflineAppleCanvas();
+        }
+      }, 4200);
+
       vectorMapRef.current = map;
 
       if (handleRef) {
@@ -273,6 +535,7 @@ export function AppleMapView({
       const timer = window.setTimeout(() => map.resize(), 120);
 
       return () => {
+        window.clearTimeout(offlineTimer);
         window.clearTimeout(timer);
         ro.disconnect();
         vectorMarkersRef.current.forEach((m) => m.remove());
@@ -387,6 +650,10 @@ export function AppleMapView({
 
     const vectorMap = vectorMapRef.current;
     if (vectorMap) {
+      if (offlineFallbackRef.current) {
+        vectorMap.setStyle(buildOfflineAppleVectorStyle(isDark));
+        return;
+      }
       const targetStyle = isDark ? APPLE_VECTOR_DARK : APPLE_VECTOR_LIGHT;
       if (currentStyleRef.current !== targetStyle) {
         currentStyleRef.current = targetStyle;
@@ -395,7 +662,7 @@ export function AppleMapView({
     }
   }, [isDark, props.showsPointsOfInterest, props.showsTraffic, props.showsUserLocation]);
 
-  // Render annotations / markers on Apple Map
+  // Render annotations / zone-halo numeric markers on Apple Map
   useEffect(() => {
     const mk = window.mapkit;
     const appleMap = mapKitRef.current;
@@ -411,6 +678,7 @@ export function AppleMapView({
         return new mk.MarkerAnnotation(new mk.Coordinate(report.lat, report.lng), {
           color: pinColor,
           glyphColor: '#FFFFFF',
+          glyphText: String(report.score),
           title: report.title,
           subtitle: `${report.date} · ${(10.5 - report.score * 0.65).toFixed(1)}/10`,
           data: report,
@@ -420,7 +688,7 @@ export function AppleMapView({
       if (nextAnnotations.length > 0) {
         appleMap.addAnnotations(nextAnnotations);
         mapKitAnnotationsRef.current = nextAnnotations;
-        if (mapFilter === 'mine' && nextAnnotations.length > 1 && !focusReportId) {
+        if (nextAnnotations.length > 1 && !focusReportId) {
           appleMap.showItems(nextAnnotations, { animate: false });
         }
       }
@@ -435,18 +703,32 @@ export function AppleMapView({
 
     reports.forEach((report) => {
       const color = getReportPinColor(report);
-      const el = document.createElement('button');
-      el.type = 'button';
-      el.className = 'blob-map-dot cursor-pointer';
-      el.style.background = color;
-      el.setAttribute('aria-label', report.title);
-      el.addEventListener('click', (e) => {
+      const halo = getReportHaloColors(report);
+
+      const wrap = document.createElement('div');
+      wrap.className = 'blob-map-marker-wrap';
+
+      const zone = document.createElement('span');
+      zone.className = 'blob-map-zone';
+      zone.style.backgroundColor = halo.fill;
+      zone.style.borderColor = halo.border;
+
+      const badge = document.createElement('button');
+      badge.type = 'button';
+      badge.className = 'blob-map-badge';
+      badge.style.backgroundColor = color;
+      badge.textContent = String(report.score);
+      badge.setAttribute('aria-label', `${report.title}, ${report.score}/10`);
+      badge.addEventListener('click', (e) => {
         e.stopPropagation();
         onSelectReport(report);
         vectorMap.easeTo({ center: [report.lng, report.lat], duration: 420 });
       });
 
-      const marker = new MapLibreMarker({ element: el, anchor: 'center' })
+      wrap.appendChild(zone);
+      wrap.appendChild(badge);
+
+      const marker = new MapLibreMarker({ element: wrap, anchor: 'center' })
         .setLngLat([report.lng, report.lat])
         .addTo(vectorMap);
       vectorMarkersRef.current.push(marker);
@@ -461,13 +743,26 @@ export function AppleMapView({
         .setLngLat(fallbackLngLat)
         .addTo(vectorMap);
       vectorMarkersRef.current.push(dotMarker);
-    } else if (mapFilter === 'mine' && reports.length > 1 && !focusReportId) {
-      const bounds = new LngLatBounds();
-      reports.forEach((r) => bounds.extend([r.lng, r.lat]));
-      const spanLat = bounds.getNorth() - bounds.getSouth();
-      const spanLng = bounds.getEast() - bounds.getWest();
-      if (spanLat < 1 && spanLng < 1) {
-        vectorMap.fitBounds(bounds, { padding: 70, maxZoom: 13.8, duration: 0 });
+    } else if (reports.length > 0 && !focusReportId) {
+      const cluster =
+        reports.length > 1
+          ? reports.filter((r) => (language === 'ro' ? r.lng > 0 : r.lng < 0))
+          : reports;
+      const targetReports = cluster.length > 0 ? cluster : reports;
+      if (targetReports.length > 1) {
+        const bounds = new LngLatBounds();
+        targetReports.forEach((r) => bounds.extend([r.lng, r.lat]));
+        const spanLat = bounds.getNorth() - bounds.getSouth();
+        const spanLng = bounds.getEast() - bounds.getWest();
+        if (spanLat < 1 && spanLng < 1) {
+          vectorMap.fitBounds(bounds, { padding: 72, maxZoom: 13.8, duration: 0 });
+        }
+      } else {
+        vectorMap.easeTo({
+          center: [targetReports[0].lng, targetReports[0].lat],
+          zoom: 13.4,
+          duration: 320,
+        });
       }
     }
   }, [reports, mapFilter, language, focusReportId, onSelectReport]);

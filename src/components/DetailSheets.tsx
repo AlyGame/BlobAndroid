@@ -75,7 +75,10 @@ export function DetailSheets({
 }: Props) {
   const t = copy[language];
 
-  const cardBg = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(120,120,128,0.08)';
+  const cardBg = isDark ? '#2C2C2E' : '#FFFFFF';
+  const cardShadow = isDark
+    ? '0 2px 10px rgba(0, 0, 0, 0.24)'
+    : '0 2px 12px rgba(0, 0, 0, 0.045)';
   const iconBg = isDark ? 'rgba(40, 205, 65, 0.16)' : '#E6F8EC';
 
   const title =
@@ -108,7 +111,10 @@ export function DetailSheets({
       {/* Appearance Rising Card */}
       {sheet === 'appearance' && (
         <div className="flex flex-col gap-[12px] pb-[8px]">
-          <div className="overflow-hidden rounded-[18px]" style={{ backgroundColor: cardBg }}>
+          <div
+            className="overflow-hidden rounded-[20px]"
+            style={{ backgroundColor: cardBg, boxShadow: cardShadow }}
+          >
             {(
               [
                 {
@@ -163,7 +169,10 @@ export function DetailSheets({
       {/* Notifications Rising Card */}
       {sheet === 'notifications' && (
         <div className="flex flex-col gap-[10px] pb-[8px]">
-          <div className="overflow-hidden rounded-[18px]" style={{ backgroundColor: cardBg }}>
+          <div
+            className="overflow-hidden rounded-[20px]"
+            style={{ backgroundColor: cardBg, boxShadow: cardShadow }}
+          >
             {(
               [
                 ['weeklySummary', t.weeklySummary],
@@ -203,7 +212,10 @@ export function DetailSheets({
             {t.privacyDesc}
           </p>
 
-          <div className="overflow-hidden rounded-[18px]" style={{ backgroundColor: cardBg }}>
+          <div
+            className="overflow-hidden rounded-[20px]"
+            style={{ backgroundColor: cardBg, boxShadow: cardShadow }}
+          >
             <div className="flex items-start gap-[12px] px-[14px] py-[13px]">
               <div
                 className="mt-[1px] flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-[9px]"
@@ -285,7 +297,10 @@ export function DetailSheets({
             {t.helpDesc}
           </p>
 
-          <div className="overflow-hidden rounded-[18px]" style={{ backgroundColor: cardBg }}>
+          <div
+            className="overflow-hidden rounded-[20px]"
+            style={{ backgroundColor: cardBg, boxShadow: cardShadow }}
+          >
             <div className="flex items-center gap-[12px] px-[14px] py-[12px]">
               <div
                 className="flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-[9px]"
@@ -345,8 +360,8 @@ export function DetailSheets({
           <button
             type="button"
             onClick={onToggleLanguage}
-            className="flex min-h-[54px] w-full items-center gap-[12px] rounded-[16px] px-[14px] transition-opacity active:opacity-80"
-            style={{ backgroundColor: cardBg }}
+            className="flex min-h-[56px] w-full items-center gap-[12px] rounded-[20px] px-[14px] transition-opacity active:opacity-80"
+            style={{ backgroundColor: cardBg, boxShadow: cardShadow }}
           >
             <Globe size={18} color={IOS_BLUE} />
             <span className="flex-1 text-left text-[15px] font-medium" style={{ color: colors.text }}>
@@ -384,8 +399,8 @@ export function DetailSheets({
             reports.map((r) => (
               <div
                 key={r.id}
-                className="flex items-center gap-[12px] rounded-[16px] p-[12px]"
-                style={{ backgroundColor: cardBg }}
+                className="flex items-center gap-[12px] rounded-[20px] p-[12px]"
+                style={{ backgroundColor: cardBg, boxShadow: cardShadow }}
               >
                 <div
                   className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-[11px]"
@@ -418,9 +433,9 @@ export function DetailSheets({
                   type="button"
                   onClick={() => onDeleteReport(r.id)}
                   aria-label={t.deleteReport}
-                  className="flex h-[34px] w-[34px] items-center justify-center rounded-full text-[#FF3B30]"
+                  className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-full text-[#FF3B30]"
                 >
-                  <Trash2 size={15} />
+                  <Trash2 size={16} />
                 </button>
               </div>
             ))
@@ -452,8 +467,8 @@ export function DetailSheets({
         return (
           <div className="flex flex-col gap-[14px] pb-[8px]">
             <div
-              className="flex items-end justify-between gap-[8px] rounded-[18px] px-[16px] pt-[20px] pb-[14px]"
-              style={{ backgroundColor: cardBg }}
+              className="flex items-end justify-between gap-[8px] rounded-[20px] px-[16px] pt-[20px] pb-[14px]"
+              style={{ backgroundColor: cardBg, boxShadow: cardShadow }}
             >
               {months.map((m) => {
                 const heightPx = Math.max(12, Math.min(88, 12 + m.count * 22));

@@ -46,7 +46,7 @@
   justify-content: center;
   width: 100%;
   max-width: 440px;
-  padding: 8px 14px calc(12px + env(safe-area-inset-bottom, 0px));
+  padding: 6px 14px calc(10px + env(safe-area-inset-bottom, 0px));
   pointer-events: none;
 }
 
@@ -55,42 +55,56 @@
   max-width: 100%;
 }
 
-/* Glisse TabBar tailored for Blob's 4-tab mobile navigation */
+/* Glisse TabBar tailored for Blob's 4-tab Apple Liquid Glass navigation */
 .blob-tab-bar.lg-tab-bar[data-icons] {
-  --lg-tab-width: clamp(70px, calc((100vw - 36px) / 4), 90px);
+  --lg-tab-width: clamp(68px, calc((min(100vw, 440px) - 36px) / 4), 94px);
   --lg-tab-height: 54px;
   --lg-tab-inset: 4px;
   --lg-foreground: #18181b;
-  --lg-fill: #047835;
-  --lg-tab-selected: #047835;
-  --lg-tab-selection: rgba(4, 120, 53, 0.13);
+  --lg-muted: rgba(24, 24, 27, 0.66);
+  --lg-fill: #0b8f3a;
+  --lg-tab-selected: #0b8f3a;
+  --lg-tab-selection: rgba(0, 0, 0, 0.068);
   --lg-tab-well: transparent;
 }
 
 .blob-tab-bar.lg-tab-bar > .lg-tab-bar-glass {
-  --lg-glass: rgba(248, 248, 251, 0.9);
-  --lg-blur: 22px;
-  --lg-saturate: 1.8;
-  box-shadow:
-    0 8px 28px rgba(0, 0, 0, 0.14),
-    inset 0 0 0 0.5px rgba(0, 0, 0, 0.12);
+  --lg-glass: rgba(255, 255, 255, 0.68);
+  --lg-blur: 24px;
+  --lg-saturate: 1.85;
+  --lg-edge: rgba(255, 255, 255, 0.65);
+  --lg-drop: rgba(0, 0, 0, 0.14);
+}
+
+[data-platform="ios"] .blob-tab-bar.lg-tab-bar > .lg-tab-bar-glass {
+  --lg-glass: rgba(255, 255, 255, 0.62);
+  --lg-blur: 26px;
+  --lg-saturate: 1.95;
+  --lg-rim-shine: 0.42;
 }
 
 :is([data-theme="dark"], .dark) .blob-tab-bar.lg-tab-bar[data-icons] {
   --lg-foreground: #f4f4f5;
-  --lg-fill: #34e05a;
-  --lg-tab-selected: #34e05a;
-  --lg-tab-selection: transparent;
-  --lg-tab-well: rgba(52, 224, 90, 0.18);
+  --lg-muted: rgba(244, 244, 245, 0.66);
+  --lg-fill: #30d158;
+  --lg-tab-selected: #30d158;
+  --lg-tab-selection: rgba(255, 255, 255, 0.14);
+  --lg-tab-well: rgba(255, 255, 255, 0.08);
 }
 
 :is([data-theme="dark"], .dark) .blob-tab-bar.lg-tab-bar > .lg-tab-bar-glass {
-  --lg-glass: rgba(22, 23, 24, 0.88);
-  --lg-blur: 22px;
-  --lg-saturate: 1.7;
-  box-shadow:
-    0 10px 30px rgba(0, 0, 0, 0.45),
-    inset 0 0 0 0.5px rgba(255, 255, 255, 0.16);
+  --lg-glass: rgba(30, 30, 34, 0.72);
+  --lg-blur: 24px;
+  --lg-saturate: 1.75;
+  --lg-edge: rgba(255, 255, 255, 0.16);
+  --lg-drop: rgba(0, 0, 0, 0.42);
+}
+
+[data-platform="ios"]:is([data-theme="dark"], .dark) .blob-tab-bar.lg-tab-bar > .lg-tab-bar-glass {
+  --lg-glass: rgba(28, 28, 32, 0.68);
+  --lg-blur: 26px;
+  --lg-saturate: 1.85;
+  --lg-rim-shine: 0.2;
 }
 
 .blob-tab-bar .lg-tab-icon > svg {
@@ -121,9 +135,22 @@
   white-space: nowrap;
 }
 
+/* Rising Swift-style Sheet Surface inside Blob's mobile frame */
+.lg-sheet-panel.lg-glass {
+  --lg-sheet-width: 424px;
+  --lg-sheet-radius: 32px;
+  --lg-glass: rgba(242, 242, 247, 0.95);
+  --lg-blur: 28px;
+  --lg-saturate: 1.6;
+}
+
+:is([data-theme="dark"], .dark) .lg-sheet-panel.lg-glass {
+  --lg-glass: rgba(28, 28, 30, 0.95);
+}
+
 /* Scrollable container bottom clearance above fixed TabBar */
 .blob-scroll-pad {
-  padding-bottom: calc(116px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(118px + env(safe-area-inset-bottom, 0px));
 }
 
 /* Recompense filter switcher: single-line labels and balanced equal-width segments */
@@ -135,8 +162,8 @@
 
 .blob-rewards-segmented.lg-segmented :is(.lg-tab, .lg-tab-copy) {
   white-space: nowrap;
-  padding-inline: 10px;
-  font-size: 13px;
+  padding-inline: 6px;
+  font-size: clamp(11.5px, 3.2vw, 13px);
   font-weight: 500;
 }
 
@@ -144,7 +171,8 @@
   font-weight: 600;
 }
 
-.blob-rewards-segmented.lg-segmented .lg-tab-text {
+.blob-rewards-segmented.lg-segmented :is(.lg-tab-face, .lg-tab-text) {
+  display: block;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -158,7 +186,7 @@
 
 /* Hartă top switcher: high-contrast frosted glass over bright light & dark map tiles */
 .blob-map-segmented.lg-segmented {
-  --lg-tab-width: clamp(106px, 30vw, 124px);
+  --lg-tab-width: clamp(110px, 31vw, 130px);
   --lg-tab-height: 40px;
   --lg-segment-track: rgba(118, 118, 128, 0.14);
   --lg-segment-thumb: #ffffff;
@@ -166,27 +194,23 @@
 }
 
 .blob-map-segmented.lg-segmented > .lg-tab-bar-glass {
-  --lg-glass: rgba(246, 246, 249, 0.92);
-  --lg-blur: 20px;
-  --lg-saturate: 1.8;
-  box-shadow:
-    0 4px 16px rgba(0, 0, 0, 0.14),
-    inset 0 0 0 0.5px rgba(0, 0, 0, 0.12);
+  --lg-glass: rgba(248, 248, 251, 0.84);
+  --lg-blur: 22px;
+  --lg-saturate: 1.85;
+  --lg-drop: rgba(0, 0, 0, 0.14);
 }
 
 :is([data-theme="dark"], .dark) .blob-map-segmented.lg-segmented {
-  --lg-segment-track: rgba(255, 255, 255, 0.08);
-  --lg-segment-thumb: rgba(99, 99, 102, 0.8);
+  --lg-segment-track: rgba(255, 255, 255, 0.1);
+  --lg-segment-thumb: #3a3a3c;
   --lg-segment-label: #ffffff;
 }
 
 :is([data-theme="dark"], .dark) .blob-map-segmented.lg-segmented > .lg-tab-bar-glass {
-  --lg-glass: rgba(24, 24, 27, 0.9);
-  --lg-blur: 20px;
-  --lg-saturate: 1.7;
-  box-shadow:
-    0 4px 18px rgba(0, 0, 0, 0.44),
-    inset 0 0 0 0.5px rgba(255, 255, 255, 0.16);
+  --lg-glass: rgba(26, 26, 30, 0.84);
+  --lg-blur: 22px;
+  --lg-saturate: 1.75;
+  --lg-drop: rgba(0, 0, 0, 0.42);
 }
 
 .blob-map-segmented.lg-segmented :is(.lg-tab, .lg-tab-copy) {
@@ -212,6 +236,11 @@
 .blob-mobile-map .maplibregl-ctrl-bottom-right,
 .blob-mobile-map .mk-legal-controls {
   bottom: calc(92px + env(safe-area-inset-bottom, 0px)) !important;
+}
+
+.blob-mobile-map .maplibregl-ctrl-top-right {
+  top: calc(14px + env(safe-area-inset-top, 0px)) !important;
+  right: 12px !important;
 }
 
 .maplibregl-ctrl-bottom-left {
@@ -320,18 +349,51 @@
   }
 }
 
-/* Custom iOS Dot Marker */
-.blob-map-dot {
-  width: 22px;
-  height: 22px;
+/* Custom iOS Zone Halo & Numeric Score Badge Marker */
+.blob-map-marker-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  pointer-events: none;
+}
+
+.blob-map-zone {
+  position: absolute;
+  inset: 0;
   border-radius: 50%;
-  border: 3px solid #ffffff;
+  border: 1.5px solid transparent;
+  pointer-events: none;
+  transition: transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.blob-map-badge {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  border-radius: 9999px;
+  border: 2.5px solid #ffffff;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28);
+  pointer-events: auto;
+  cursor: pointer;
   transition: transform 180ms cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
-.blob-map-dot:hover {
-  transform: scale(1.18);
+.blob-map-badge:hover,
+.blob-map-badge:active {
+  transform: scale(1.14);
 }
 
 .blob-user-pulse {

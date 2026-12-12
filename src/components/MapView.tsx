@@ -1,11 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  AttributionControl,
-  LngLatBounds,
-  Map as MapLibreMap,
-  Marker as MapLibreMarker,
-  type StyleSpecification,
-} from 'maplibre-gl';
+import React, { Suspense, useMemo, useRef, useState } from 'react';
 import { Navigation, X } from 'lucide-react';
 import { Glass, SegmentedControl } from 'glisse';
 import { copy, GREEN } from '../copy';
@@ -14,29 +7,7 @@ import { isIOSDevice } from '../utils/platform';
 import { AppleMapView, type AppleMapHandle } from './AppleMapView';
 import { LeafFilledIcon } from './BlobIcons';
 
-const STYLE_LIGHT = 'https://tiles.openfreemap.org/styles/liberty';
-const STYLE_DARK = 'https://tiles.openfreemap.org/styles/dark';
-
-const OSM_RASTER_FALLBACK_STYLE: StyleSpecification = {
-  version: 8,
-  sources: {
-    osm: {
-      type: 'raster',
-      tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
-      tileSize: 256,
-      attribution: '© OpenStreetMap contributors',
-    },
-  },
-  layers: [
-    {
-      id: 'osm-tiles',
-      type: 'raster',
-      source: 'osm',
-      minzoom: 0,
-      maxzoom: 19,
-    },
-  ],
-};
+const StandardMapCanvas = React.lazy(() => import('./StandardMapCanvas'));
 
 type Props = {
   reports: Report[];
@@ -49,177 +20,6 @@ type Props = {
   focusReportId?: string | null;
   onAlert: (title: string, message: string) => void;
 };
-
-type CanvasProps = {
-  reports: Report[];
-  allReports: Report[];
-  mapFilter: MapFilter;
-  language: Language;
-  isDark: boolean;
-  focusReportId?: string | null;
-  onSelectReport: (report: Report | null) => void;
-  handleRef: React.MutableRefObject<AppleMapHandle | null>;
-};
-
-function StandardMapCanvas({
-  reports,
-  allReports,
-  mapFilter,
-  language,
-  isDark,
-  focusReportId,
-  onSelectReport,
-  handleRef,
-}: CanvasProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<MapLibreMap | null>(null);
-  const markersRef = useRef<MapLibreMarker[]>([]);
-  const userMarkerRef = useRef<MapLibreMarker | null>(null);
-  const currentStyleRef = useRef<string>(isDark ? STYLE_DARK : STYLE_LIGHT);
-  const fallbackActiveRef = useRef<boolean>(false);
-
-  useEffect(() => {
-    if (!containerRef.current || mapRef.current) return;
-
-    const initialLat = reports[0]?.lat ?? (language === 'ro' ? 44.4362 : 37.7852);
-    const initialLng = reports[0]?.lng ?? (language === 'ro' ? 26.0911 : -122.4081);
-    const initialStyle = isDark ? STYLE_DARK : STYLE_LIGHT;
-    currentStyleRef.current = initialStyle;
-
-    const map = new MapLibreMap({
-      container: containerRef.current,
-      style: initialStyle,
-      center: [initialLng, initialLat],
-      zoom: 12.2,
-      attributionControl: false,
-    });
-
-    map.addControl(
-      new AttributionControl({
-        compact: true,
-      }),
-      'bottom-left'
-    );
-
-    map.on('error', () => {
-      if (fallbackActiveRef.current) return;
-      fallbackActiveRef.current = true;
-      map.setStyle(OSM_RASTER_FALLBACK_STYLE);
-    });
-
-    mapRef.current = map;
-
-    handleRef.current = {
-      flyToLocation: (lat, lng, zoom = 14.8) => {
-        map.flyTo({ center: [lng, lat], zoom, duration: 700 });
-      },
-      setUserLocation: (lat, lng) => {
-        userMarkerRef.current?.remove();
-        const dotEl = document.createElement('div');
-        dotEl.className = 'blob-user-pulse';
-        userMarkerRef.current = new MapLibreMarker({ element: dotEl, anchor: 'center' })
-          .setLngLat([lng, lat])
-          .addTo(map);
-      },
-    };
-
-    const resizeObserver = new ResizeObserver(() => {
-      map.resize();
-    });
-    resizeObserver.observe(containerRef.current);
-
-    const resizeTimer = window.setTimeout(() => {
-      map.resize();
-    }, 120);
-
-    return () => {
-      window.clearTimeout(resizeTimer);
-      resizeObserver.disconnect();
-      markersRef.current.forEach((m) => m.remove());
-      markersRef.current = [];
-      userMarkerRef.current?.remove();
-      userMarkerRef.current = null;
-      map.remove();
-      mapRef.current = null;
-    };
-  }, []);
-
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || fallbackActiveRef.current) return;
-
-    const targetStyle = isDark ? STYLE_DARK : STYLE_LIGHT;
-    if (currentStyleRef.current !== targetStyle) {
-      currentStyleRef.current = targetStyle;
-      map.setStyle(targetStyle);
-    }
-  }, [isDark]);
-
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
-
-    markersRef.current.forEach((m) => m.remove());
-    markersRef.current = [];
-
-    reports.forEach((report) => {
-      const isCleaned = report.status === 'cleaned';
-      const color = isCleaned
-        ? '#28CD41'
-        : report.score <= 4
-          ? '#28CD41'
-          : report.score <= 7
-            ? '#FF9F0A'
-            : '#FF3B30';
-
-      const el = document.createElement('button');
-      el.type = 'button';
-      el.className = 'blob-map-dot cursor-pointer';
-      el.style.background = color;
-      el.setAttribute('aria-label', report.title);
-      el.addEventListener('click', (e) => {
-        e.stopPropagation();
-        onSelectReport(report);
-        map.easeTo({ center: [report.lng, report.lat], duration: 420 });
-      });
-
-      const marker = new MapLibreMarker({ element: el, anchor: 'center' })
-        .setLngLat([report.lng, report.lat])
-        .addTo(map);
-      markersRef.current.push(marker);
-    });
-
-    if (mapFilter === 'mine' && reports.length === 0) {
-      const dotEl = document.createElement('div');
-      dotEl.className = 'blob-user-pulse';
-      const fallbackLngLat: [number, number] =
-        language === 'ro' ? [26.0911, 44.4362] : [-122.4081, 37.7852];
-      const dotMarker = new MapLibreMarker({ element: dotEl, anchor: 'center' })
-        .setLngLat(fallbackLngLat)
-        .addTo(map);
-      markersRef.current.push(dotMarker);
-    } else if (mapFilter === 'mine' && reports.length > 1 && !focusReportId) {
-      const bounds = new LngLatBounds();
-      reports.forEach((r) => bounds.extend([r.lng, r.lat]));
-      const spanLat = bounds.getNorth() - bounds.getSouth();
-      const spanLng = bounds.getEast() - bounds.getWest();
-      if (spanLat < 1 && spanLng < 1) {
-        map.fitBounds(bounds, { padding: 70, maxZoom: 13.8, duration: 0 });
-      }
-    }
-  }, [reports, mapFilter, language, focusReportId, onSelectReport]);
-
-  useEffect(() => {
-    if (!focusReportId || !mapRef.current) return;
-    const match = allReports.find((r) => r.id === focusReportId);
-    if (match) {
-      onSelectReport(match);
-      mapRef.current.flyTo({ center: [match.lng, match.lat], zoom: 15.5, duration: 600 });
-    }
-  }, [focusReportId, allReports, onSelectReport]);
-
-  return <div ref={containerRef} data-map-provider="standard-map" className="h-full w-full" />;
-}
 
 export function MapView({
   reports,
@@ -305,16 +105,25 @@ export function MapView({
           }}
         />
       ) : (
-        <StandardMapCanvas
-          reports={visibleReports}
-          allReports={allReports}
-          mapFilter={mapFilter}
-          language={language}
-          isDark={isDark}
-          focusReportId={focusReportId}
-          onSelectReport={setSelectedReport}
-          handleRef={mapHandleRef}
-        />
+        <Suspense
+          fallback={
+            <div
+              className="h-full w-full"
+              style={{ backgroundColor: isDark ? '#1A1D1B' : '#F0EFE9' }}
+            />
+          }
+        >
+          <StandardMapCanvas
+            reports={visibleReports}
+            allReports={allReports}
+            mapFilter={mapFilter}
+            language={language}
+            isDark={isDark}
+            focusReportId={focusReportId}
+            onSelectReport={setSelectedReport}
+            handleRef={mapHandleRef}
+          />
+        </Suspense>
       )}
 
       {/* Top-Left Glisse Liquid Glass SegmentedControl */}
@@ -363,7 +172,7 @@ export function MapView({
       {selectedReport && (
         <Glass
           variant="regular"
-          className="sheet-enter !absolute right-[16px] bottom-[calc(96px+env(safe-area-inset-bottom,0px))] left-[16px] z-[1000] flex items-center gap-[12px] rounded-[22px] p-[12px] !bg-white/90 dark:!bg-[#1c1c1e]/90 shadow-[0_6px_24px_rgba(0,0,0,0.14)]"
+          className="sheet-enter !absolute right-[16px] bottom-[calc(96px+env(safe-area-inset-bottom,0px))] left-[16px] z-[1000] flex items-center gap-[12px] rounded-[22px] p-[12px] !bg-white/92 dark:!bg-[#1c1c1e]/92 shadow-[0_6px_24px_rgba(0,0,0,0.16)]"
         >
           {selectedReport.photoDataUrl ? (
             <img
@@ -413,7 +222,7 @@ export function MapView({
             type="button"
             onClick={() => setSelectedReport(null)}
             aria-label={t.close}
-            className="flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-full bg-black/[0.06] dark:bg-white/[0.1]"
+            className="flex h-[36px] w-[36px] shrink-0 items-center justify-center rounded-full bg-black/[0.06] dark:bg-white/[0.1]"
           >
             <X size={16} style={{ color: colors.secondary }} />
           </button>
@@ -424,7 +233,7 @@ export function MapView({
       <Glass
         variant="regular"
         interactive
-        className="!absolute right-[16px] bottom-[calc(96px+env(safe-area-inset-bottom,0px))] z-[990] flex h-[50px] w-[50px] items-center justify-center rounded-full !bg-white/90 dark:!bg-[#1c1c1e]/90 shadow-[0_4px_18px_rgba(0,0,0,0.14)] transition-opacity"
+        className="!absolute right-[16px] bottom-[calc(96px+env(safe-area-inset-bottom,0px))] z-[990] flex h-[50px] w-[50px] items-center justify-center rounded-full !bg-white/88 dark:!bg-[#1c1c1e]/88 shadow-[0_4px_18px_rgba(0,0,0,0.16)] transition-opacity"
         style={{
           opacity: selectedReport ? 0 : 1,
           pointerEvents: selectedReport ? 'none' : 'auto',

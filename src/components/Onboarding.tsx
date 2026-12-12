@@ -62,7 +62,10 @@ export function Onboarding({
         color: colors.text,
       }}
     >
-      <div className="px-[22px] pt-[14px] pb-[24px]">
+      <div
+        className="px-[22px] pb-[24px]"
+        style={{ paddingTop: 'calc(14px + env(safe-area-inset-top, 0px))' }}
+      >
         {/* Top-Right Language Pill */}
         <div className="flex justify-end">
           <button
@@ -242,10 +245,11 @@ export function Onboarding({
 
       {/* Bottom Sticky Demo Sign-In Area */}
       <div
-        className="sticky bottom-0 border-t px-[22px] pt-[16px] pb-[22px] backdrop-blur-xl"
+        className="sticky bottom-0 border-t px-[22px] pt-[16px] backdrop-blur-xl"
         style={{
           backgroundColor: isDark ? 'rgba(28, 28, 30, 0.9)' : 'rgba(249, 249, 251, 0.92)',
           borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.04)',
+          paddingBottom: 'calc(18px + env(safe-area-inset-bottom, 0px))',
         }}
       >
         <button

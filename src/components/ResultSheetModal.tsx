@@ -130,9 +130,9 @@ export function ResultSheetModal({
 
           {/* Pollution Score Row */}
           <div
-            className="flex min-h-[64px] items-center gap-[12px] rounded-[18px] p-[13px]"
+            className="flex min-h-[64px] items-center gap-[12px] rounded-[20px] p-[13px] shadow-[0_2px_10px_rgba(0,0,0,0.045)]"
             style={{
-              backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(120,120,128,0.08)',
+              backgroundColor: isDark ? '#2C2C2E' : '#FFFFFF',
             }}
           >
             <div
@@ -166,9 +166,9 @@ export function ResultSheetModal({
 
           {/* Points Earned Row */}
           <div
-            className="flex min-h-[60px] items-center gap-[12px] rounded-[18px] p-[13px]"
+            className="flex min-h-[60px] items-center gap-[12px] rounded-[20px] p-[13px] shadow-[0_2px_10px_rgba(0,0,0,0.045)]"
             style={{
-              backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(120,120,128,0.08)',
+              backgroundColor: isDark ? '#2C2C2E' : '#FFFFFF',
             }}
           >
             <div

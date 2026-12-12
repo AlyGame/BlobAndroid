@@ -86,7 +86,10 @@ export function RewardsView({
   };
 
   return (
-    <div className="tab-enter blob-scroll-pad flex flex-col gap-[20px] px-[20px] pt-[16px]">
+    <div
+      className="tab-enter blob-scroll-pad flex flex-col gap-[20px] px-[20px]"
+      style={{ paddingTop: 'calc(16px + env(safe-area-inset-top, 0px))' }}
+    >
       <h1
         className="text-[34px] leading-[1.15] font-bold tracking-[-0.8px]"
         style={{ color: colors.text }}
@@ -316,9 +319,9 @@ export function RewardsView({
           return (
             <div className="flex flex-col gap-[14px] pb-[8px]">
               <div
-                className="flex items-center gap-[12px] rounded-[18px] p-[14px]"
+                className="flex items-center gap-[12px] rounded-[20px] p-[14px] shadow-[0_2px_10px_rgba(0,0,0,0.045)]"
                 style={{
-                  backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(120,120,128,0.08)',
+                  backgroundColor: isDark ? '#2C2C2E' : '#FFFFFF',
                 }}
               >
                 <div
@@ -338,9 +341,9 @@ export function RewardsView({
               </div>
 
               <div
-                className="flex flex-col gap-[10px] rounded-[18px] p-[14px]"
+                className="flex flex-col gap-[10px] rounded-[20px] p-[14px] shadow-[0_2px_10px_rgba(0,0,0,0.045)]"
                 style={{
-                  backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(120,120,128,0.08)',
+                  backgroundColor: isDark ? '#2C2C2E' : '#FFFFFF',
                 }}
               >
                 <div className="flex items-center justify-between text-[14px]">
@@ -408,9 +411,9 @@ export function RewardsView({
             </div>
 
             <div
-              className="w-full rounded-[16px] px-[16px] py-[14px]"
+              className="w-full rounded-[18px] px-[16px] py-[14px] shadow-[0_2px_10px_rgba(0,0,0,0.045)]"
               style={{
-                backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(120,120,128,0.08)',
+                backgroundColor: isDark ? '#2C2C2E' : '#FFFFFF',
               }}
             >
               <div className="text-[11.5px] uppercase tracking-[0.8px]" style={{ color: colors.secondary }}>

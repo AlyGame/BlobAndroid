@@ -81,10 +81,13 @@ export function ScanView({
   const monthlyDelta = reports.length ? `+${reports.length}` : '+0';
 
   return (
-    <div className="tab-enter blob-scroll-pad flex flex-col gap-[20px] px-[20px] pt-[14px]">
+    <div
+      className="tab-enter blob-scroll-pad flex flex-col gap-[20px] px-[20px]"
+      style={{ paddingTop: 'calc(14px + env(safe-area-inset-top, 0px))' }}
+    >
       {/* Greeting Header */}
-      <div className="flex items-start justify-between">
-        <div>
+      <div className="flex items-start justify-between gap-[12px]">
+        <div className="min-w-0 flex-1">
           <p
             className="text-[15px] leading-tight font-normal"
             style={{ color: colors.secondary }}
@@ -92,7 +95,7 @@ export function ScanView({
             {t.hello}
           </p>
           <h1
-            className="mt-[1px] text-[32px] leading-[1.12] font-bold tracking-[-0.7px]"
+            className="mt-[1px] truncate text-[32px] leading-[1.12] font-bold tracking-[-0.7px]"
             style={{ color: colors.text }}
           >
             {name || username || 'Blob'}
@@ -102,7 +105,7 @@ export function ScanView({
         <button
           type="button"
           onClick={onShowPoints}
-          className="mt-[14px] flex h-[34px] shrink-0 items-center gap-[6px] rounded-full px-[10px] transition-transform active:scale-95"
+          className="mt-[10px] flex h-[38px] shrink-0 items-center gap-[6px] rounded-full px-[11px] transition-transform active:scale-95"
           style={{
             backgroundColor: isDark ? 'rgba(255,255,255,0.1)' : '#E9E9EC',
           }}
