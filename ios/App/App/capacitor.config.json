@@ -1,0 +1,16 @@
+{
+	"appId": "eco.blob.app",
+	"appName": "Blob",
+	"webDir": "dist",
+	"server": {
+		"androidScheme": "https",
+		"iosScheme": "capacitor"
+	},
+	"ios": {
+		"contentInset": "never"
+	},
+	"android": {
+		"allowMixedContent": false
+	},
+	"packageClassList": []
+}

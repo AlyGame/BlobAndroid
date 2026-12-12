@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AttributionControl,
   LngLatBounds,
@@ -8,7 +8,9 @@ import {
   ScaleControl,
   type StyleSpecification,
 } from 'maplibre-gl';
+import { getRuntimeConfig } from '../config/runtimeConfig';
 import type { Language, MapFilter, Report } from '../types';
+import { OfflineFallbackMap } from './OfflineFallbackMap';
 
 export type AppleMapType = 'standard' | 'mutedStandard' | 'satellite' | 'hybrid';
 
@@ -345,27 +347,47 @@ let mapKitScriptPromise: Promise<boolean> | null = null;
 let mapKitInitialized = false;
 
 function loadMapKitJS(token: string, language: Language): Promise<boolean> {
-  if (!token) return Promise.resolve(false);
+  if (!token || typeof document === 'undefined') return Promise.resolve(false);
+  if (typeof navigator !== 'undefined' && navigator.onLine === false && !window.mapkit) {
+    return Promise.resolve(false);
+  }
   if (window.mapkit) {
-    if (!mapKitInitialized) {
-      window.mapkit.init({
-        authorizationCallback: (done) => done(token),
-        language: language === 'ro' ? 'ro-RO' : 'en-US',
-      });
-      mapKitInitialized = true;
+    try {
+      if (!mapKitInitialized) {
+        window.mapkit.init({
+          authorizationCallback: (done) => done(token),
+          language: language === 'ro' ? 'ro-RO' : 'en-US',
+        });
+        mapKitInitialized = true;
+      }
+      return Promise.resolve(true);
+    } catch {
+      return Promise.resolve(false);
     }
-    return Promise.resolve(true);
   }
   if (mapKitScriptPromise) return mapKitScriptPromise;
 
   mapKitScriptPromise = new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeoutId);
+      if (!ok) {
+        mapKitScriptPromise = null;
+      }
+      resolve(ok);
+    };
+
+    const timeoutId = window.setTimeout(() => finish(false), 4000);
+
     const script = document.createElement('script');
     script.src = 'https://cdn.apple-mapkit.com/mk/5.x.x/mapkit.js';
     script.crossOrigin = 'anonymous';
     script.async = true;
     script.onload = () => {
       if (!window.mapkit) {
-        resolve(false);
+        finish(false);
         return;
       }
       try {
@@ -376,12 +398,12 @@ function loadMapKitJS(token: string, language: Language): Promise<boolean> {
           });
           mapKitInitialized = true;
         }
-        resolve(true);
+        finish(true);
       } catch {
-        resolve(false);
+        finish(false);
       }
     };
-    script.onerror = () => resolve(false);
+    script.onerror = () => finish(false);
     document.head.appendChild(script);
   });
 
@@ -425,6 +447,7 @@ export function AppleMapView({
   const userMarkerRef = useRef<MapLibreMarker | null>(null);
   const currentStyleRef = useRef<string>(isDark ? APPLE_VECTOR_DARK : APPLE_VECTOR_LIGHT);
   const offlineFallbackRef = useRef<boolean>(false);
+  const [useStaticFallback, setUseStaticFallback] = useState(false);
 
   const props = {
     mapType: mapProperties?.mapType ?? 'standard',
@@ -443,30 +466,37 @@ export function AppleMapView({
     if (!container) return;
 
     let cancelled = false;
-    const mapKitToken = (import.meta.env.VITE_MAPKIT_TOKEN as string | undefined)?.trim() || '';
+    const mapKitToken = getRuntimeConfig().mapKitToken;
     const initialLat = reports[0]?.lat ?? (language === 'ro' ? 44.4362 : 37.7852);
     const initialLng = reports[0]?.lng ?? (language === 'ro' ? 26.0911 : -122.4081);
 
-    const mountVectorAppleCanvas = () => {
-      if (cancelled || !containerRef.current || vectorMapRef.current) return;
+    const mountVectorAppleCanvas = (): (() => void) | undefined => {
+      if (cancelled || !containerRef.current || vectorMapRef.current) return undefined;
+      const isOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
       const styleUrl = isDark ? APPLE_VECTOR_DARK : APPLE_VECTOR_LIGHT;
       currentStyleRef.current = styleUrl;
-      offlineFallbackRef.current = false;
+      offlineFallbackRef.current = isOfflineNow;
 
-      const map = new MapLibreMap({
-        container: containerRef.current,
-        style: styleUrl,
-        center: [initialLng, initialLat],
-        zoom: 12.6,
-        attributionControl: false,
-        interactive: props.isScrollEnabled || props.isZoomEnabled,
-        scrollZoom: props.isZoomEnabled,
-        boxZoom: props.isZoomEnabled,
-        dragPan: props.isScrollEnabled,
-        dragRotate: props.isRotationEnabled,
-        touchZoomRotate: props.isZoomEnabled,
-        pitchWithRotate: props.isRotationEnabled,
-      });
+      let map: MapLibreMap;
+      try {
+        map = new MapLibreMap({
+          container: containerRef.current,
+          style: isOfflineNow ? buildOfflineAppleVectorStyle(isDark) : styleUrl,
+          center: [initialLng, initialLat],
+          zoom: 12.6,
+          attributionControl: false,
+          interactive: props.isScrollEnabled || props.isZoomEnabled,
+          scrollZoom: props.isZoomEnabled,
+          boxZoom: props.isZoomEnabled,
+          dragPan: props.isScrollEnabled,
+          dragRotate: props.isRotationEnabled,
+          touchZoomRotate: props.isZoomEnabled,
+          pitchWithRotate: props.isRotationEnabled,
+        });
+      } catch {
+        setUseStaticFallback(true);
+        return undefined;
+      }
 
       map.addControl(
         new AttributionControl({
@@ -487,11 +517,15 @@ export function AppleMapView({
         map.addControl(new ScaleControl({ maxWidth: 84, unit: 'metric' }), 'bottom-left');
       }
 
-      let styleLoaded = false;
+      let styleLoaded = isOfflineNow;
       const activateOfflineAppleCanvas = () => {
         if (cancelled || offlineFallbackRef.current) return;
         offlineFallbackRef.current = true;
-        map.setStyle(buildOfflineAppleVectorStyle(isDark));
+        try {
+          map.setStyle(buildOfflineAppleVectorStyle(isDark));
+        } catch {
+          setUseStaticFallback(true);
+        }
       };
 
       map.once('load', () => {
@@ -553,68 +587,85 @@ export function AppleMapView({
       loadMapKitJS(mapKitToken, language).then((ready) => {
         if (cancelled) return;
         if (ready && window.mapkit && containerRef.current) {
-          const mk = window.mapkit;
-          const mapTypeMap = {
-            standard: mk.Map.MapTypes.Standard,
-            mutedStandard: mk.Map.MapTypes.MutedStandard,
-            satellite: mk.Map.MapTypes.Satellite,
-            hybrid: mk.Map.MapTypes.Hybrid,
-          };
-
-          const appleMap = new mk.Map(containerRef.current, {
-            center: new mk.Coordinate(initialLat, initialLng),
-            region: new mk.CoordinateRegion(
-              new mk.Coordinate(initialLat, initialLng),
-              new mk.CoordinateSpan(0.05, 0.05)
-            ),
-            mapType: mapTypeMap[props.mapType],
-            colorScheme: isDark ? mk.Map.ColorSchemes.Dark : mk.Map.ColorSchemes.Light,
-            showsCompass: props.showsCompass
-              ? mk.FeatureVisibility.Adaptive
-              : mk.FeatureVisibility.Hidden,
-            showsScale: props.showsScale
-              ? mk.FeatureVisibility.Adaptive
-              : mk.FeatureVisibility.Hidden,
-            showsUserLocation: props.showsUserLocation,
-            showsUserLocationControl: false,
-            showsMapTypeControl: false,
-            showsPointsOfInterest: props.showsPointsOfInterest,
-            showsTraffic: props.showsTraffic,
-            isZoomEnabled: props.isZoomEnabled,
-            isScrollEnabled: props.isScrollEnabled,
-            isRotationEnabled: props.isRotationEnabled,
-          });
-
-          appleMap.addEventListener('select', (e) => {
-            const report = e.annotation?.data as Report | undefined;
-            if (report) {
-              onSelectReport(report);
-              appleMap.setCenterAnimated(new mk.Coordinate(report.lat, report.lng), true);
-            }
-          });
-
-          appleMap.addEventListener('deselect', () => {
-            onSelectReport(null);
-          });
-
-          mapKitRef.current = appleMap;
-
-          if (handleRef) {
-            handleRef.current = {
-              flyToLocation: (lat, lng, zoom = 14.8) => {
-                const spanDelta = Math.max(0.005, 360 / Math.pow(2, zoom));
-                appleMap.setRegionAnimated(
-                  new mk.CoordinateRegion(
-                    new mk.Coordinate(lat, lng),
-                    new mk.CoordinateSpan(spanDelta, spanDelta)
-                  ),
-                  true
-                );
-              },
-              setUserLocation: () => {
-                appleMap.showsUserLocation = true;
-              },
+          try {
+            const mk = window.mapkit;
+            const mapTypeMap = {
+              standard: mk.Map.MapTypes.Standard,
+              mutedStandard: mk.Map.MapTypes.MutedStandard,
+              satellite: mk.Map.MapTypes.Satellite,
+              hybrid: mk.Map.MapTypes.Hybrid,
             };
+
+            const appleMap = new mk.Map(containerRef.current, {
+              center: new mk.Coordinate(initialLat, initialLng),
+              region: new mk.CoordinateRegion(
+                new mk.Coordinate(initialLat, initialLng),
+                new mk.CoordinateSpan(0.05, 0.05)
+              ),
+              mapType: mapTypeMap[props.mapType],
+              colorScheme: isDark ? mk.Map.ColorSchemes.Dark : mk.Map.ColorSchemes.Light,
+              showsCompass: props.showsCompass
+                ? mk.FeatureVisibility.Adaptive
+                : mk.FeatureVisibility.Hidden,
+              showsScale: props.showsScale
+                ? mk.FeatureVisibility.Adaptive
+                : mk.FeatureVisibility.Hidden,
+              showsUserLocation: props.showsUserLocation,
+              showsUserLocationControl: false,
+              showsMapTypeControl: false,
+              showsPointsOfInterest: props.showsPointsOfInterest,
+              showsTraffic: props.showsTraffic,
+              isZoomEnabled: props.isZoomEnabled,
+              isScrollEnabled: props.isScrollEnabled,
+              isRotationEnabled: props.isRotationEnabled,
+            });
+
+            appleMap.addEventListener('error', () => {
+              if (cancelled || vectorMapRef.current) return;
+              try {
+                appleMap.destroy();
+              } catch {
+                // ignore
+              }
+              if (mapKitRef.current === appleMap) {
+                mapKitRef.current = null;
+              }
+              cleanupVector = mountVectorAppleCanvas();
+            });
+
+            appleMap.addEventListener('select', (e) => {
+              const report = e.annotation?.data as Report | undefined;
+              if (report) {
+                onSelectReport(report);
+                appleMap.setCenterAnimated(new mk.Coordinate(report.lat, report.lng), true);
+              }
+            });
+
+            appleMap.addEventListener('deselect', () => {
+              onSelectReport(null);
+            });
+
+            mapKitRef.current = appleMap;
+
+            if (handleRef) {
+              handleRef.current = {
+                flyToLocation: (lat, lng, zoom = 14.8) => {
+                  const spanDelta = Math.max(0.005, 360 / Math.pow(2, zoom));
+                  appleMap.setRegionAnimated(
+                    new mk.CoordinateRegion(
+                      new mk.Coordinate(lat, lng),
+                      new mk.CoordinateSpan(spanDelta, spanDelta)
+                    ),
+                    true
+                  );
+                },
+                setUserLocation: () => {
+                  appleMap.showsUserLocation = true;
+                },
+              };
+            }
+          } catch {
+            cleanupVector = mountVectorAppleCanvas();
           }
         } else {
           cleanupVector = mountVectorAppleCanvas();
@@ -628,7 +679,11 @@ export function AppleMapView({
       cancelled = true;
       cleanupVector?.();
       if (mapKitRef.current) {
-        mapKitRef.current.destroy();
+        try {
+          mapKitRef.current.destroy();
+        } catch {
+          // ignore
+        }
         mapKitRef.current = null;
       }
       mapKitAnnotationsRef.current = [];
@@ -793,6 +848,22 @@ export function AppleMapView({
       duration: 600,
     });
   }, [focusReportId, allReports, onSelectReport]);
+
+  if (useStaticFallback) {
+    return (
+      <OfflineFallbackMap
+        variant="apple"
+        reports={reports}
+        allReports={allReports}
+        mapFilter={mapFilter}
+        language={language}
+        isDark={isDark}
+        focusReportId={focusReportId}
+        onSelectReport={onSelectReport}
+        handleRef={handleRef}
+      />
+    );
+  }
 
   return (
     <div

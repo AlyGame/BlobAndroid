@@ -6,8 +6,43 @@ import type { Language, MapFilter, Report, ThemeColors } from '../types';
 import { isIOSDevice } from '../utils/platform';
 import { AppleMapView, type AppleMapHandle } from './AppleMapView';
 import { LeafFilledIcon } from './BlobIcons';
+import { OfflineFallbackMap } from './OfflineFallbackMap';
 
-const StandardMapCanvas = React.lazy(() => import('./StandardMapCanvas'));
+const StandardMapCanvas = React.lazy(() =>
+  import('./StandardMapCanvas').catch(() => ({
+    default: (props: {
+      reports: Report[];
+      allReports: Report[];
+      mapFilter: MapFilter;
+      language: Language;
+      isDark: boolean;
+      focusReportId?: string | null;
+      onSelectReport: (report: Report | null) => void;
+      handleRef: React.MutableRefObject<AppleMapHandle | null>;
+    }) => <OfflineFallbackMap variant="standard" {...props} />,
+  }))
+);
+
+class MapErrorBoundary extends React.Component<
+  {
+    fallback: React.ReactNode;
+    children: React.ReactNode;
+  },
+  { hasError: boolean }
+> {
+  state = { hasError: false };
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return this.props.fallback;
+    }
+    return this.props.children;
+  }
+}
 
 type Props = {
   reports: Report[];
@@ -81,39 +116,25 @@ export function MapView({
 
   const t = copy[language];
 
+  const staticSafetyFallback = (
+    <OfflineFallbackMap
+      variant={isIOS ? 'apple' : 'standard'}
+      reports={visibleReports}
+      allReports={allReports}
+      mapFilter={mapFilter}
+      language={language}
+      isDark={isDark}
+      focusReportId={focusReportId}
+      onSelectReport={setSelectedReport}
+      handleRef={mapHandleRef}
+    />
+  );
+
   return (
     <div className="blob-mobile-map relative h-full w-full overflow-hidden">
-      {isIOS ? (
-        <AppleMapView
-          reports={visibleReports}
-          allReports={allReports}
-          mapFilter={mapFilter}
-          language={language}
-          isDark={isDark}
-          focusReportId={focusReportId}
-          onSelectReport={setSelectedReport}
-          handleRef={mapHandleRef}
-          mapProperties={{
-            mapType: 'standard',
-            showsCompass: true,
-            showsScale: true,
-            showsUserLocation: true,
-            showsPointsOfInterest: true,
-            isZoomEnabled: true,
-            isScrollEnabled: true,
-            isRotationEnabled: true,
-          }}
-        />
-      ) : (
-        <Suspense
-          fallback={
-            <div
-              className="h-full w-full"
-              style={{ backgroundColor: isDark ? '#1A1D1B' : '#F0EFE9' }}
-            />
-          }
-        >
-          <StandardMapCanvas
+      <MapErrorBoundary fallback={staticSafetyFallback}>
+        {isIOS ? (
+          <AppleMapView
             reports={visibleReports}
             allReports={allReports}
             mapFilter={mapFilter}
@@ -122,9 +143,32 @@ export function MapView({
             focusReportId={focusReportId}
             onSelectReport={setSelectedReport}
             handleRef={mapHandleRef}
+            mapProperties={{
+              mapType: 'standard',
+              showsCompass: true,
+              showsScale: true,
+              showsUserLocation: true,
+              showsPointsOfInterest: true,
+              isZoomEnabled: true,
+              isScrollEnabled: true,
+              isRotationEnabled: true,
+            }}
           />
-        </Suspense>
-      )}
+        ) : (
+          <Suspense fallback={staticSafetyFallback}>
+            <StandardMapCanvas
+              reports={visibleReports}
+              allReports={allReports}
+              mapFilter={mapFilter}
+              language={language}
+              isDark={isDark}
+              focusReportId={focusReportId}
+              onSelectReport={setSelectedReport}
+              handleRef={mapHandleRef}
+            />
+          </Suspense>
+        )}
+      </MapErrorBoundary>
 
       {/* Top-Left Glisse Liquid Glass SegmentedControl */}
       <div

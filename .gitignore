@@ -3,3 +3,13 @@ node_modules/
 dist/
 web-build/
 .env*
+!.env.example
+
+# Native iOS / Android build artifacts
+ios/App/Pods/
+ios/App/build/
+ios/DerivedData/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties

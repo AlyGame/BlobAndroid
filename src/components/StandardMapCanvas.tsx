@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AttributionControl,
   LngLatBounds,
@@ -8,6 +8,7 @@ import {
 } from 'maplibre-gl';
 import type { Language, MapFilter, Report } from '../types';
 import type { AppleMapHandle } from './AppleMapView';
+import { OfflineFallbackMap } from './OfflineFallbackMap';
 
 const STYLE_LIGHT = 'https://tiles.openfreemap.org/styles/liberty';
 const STYLE_DARK = 'https://tiles.openfreemap.org/styles/dark';
@@ -32,6 +33,153 @@ const OSM_RASTER_FALLBACK_STYLE: StyleSpecification = {
     },
   ],
 };
+
+function buildOfflineStandardVectorStyle(dark: boolean): StyleSpecification {
+  const landBg = dark ? '#1A1D1B' : '#ECEFE9';
+  const parkFill = dark ? '#1F3326' : '#CFE9CA';
+  const waterColor = dark ? '#182C3C' : '#A9D6F5';
+  const roadMajor = dark ? '#383C3A' : '#FFFFFF';
+  const roadCasing = dark ? '#272A28' : '#D8D4C9';
+
+  return {
+    version: 8,
+    sources: {
+      'std-offline-parks': {
+        type: 'geojson',
+        data: {
+          type: 'FeatureCollection',
+          features: [
+            {
+              type: 'Feature',
+              properties: {},
+              geometry: {
+                type: 'Polygon',
+                coordinates: [
+                  [
+                    [26.074, 44.462],
+                    [26.091, 44.462],
+                    [26.091, 44.477],
+                    [26.074, 44.477],
+                    [26.074, 44.462],
+                  ],
+                ],
+              },
+            },
+            {
+              type: 'Feature',
+              properties: {},
+              geometry: {
+                type: 'Polygon',
+                coordinates: [
+                  [
+                    [-122.495, 37.764],
+                    [-122.454, 37.764],
+                    [-122.454, 37.775],
+                    [-122.495, 37.775],
+                    [-122.495, 37.764],
+                  ],
+                ],
+              },
+            },
+          ],
+        },
+      },
+      'std-offline-water': {
+        type: 'geojson',
+        data: {
+          type: 'FeatureCollection',
+          features: [
+            {
+              type: 'Feature',
+              properties: {},
+              geometry: {
+                type: 'LineString',
+                coordinates: [
+                  [26.04, 44.442],
+                  [26.075, 44.437],
+                  [26.102, 44.429],
+                  [26.14, 44.416],
+                ],
+              },
+            },
+          ],
+        },
+      },
+      'std-offline-roads': {
+        type: 'geojson',
+        data: {
+          type: 'FeatureCollection',
+          features: [
+            {
+              type: 'Feature',
+              properties: {},
+              geometry: {
+                type: 'LineString',
+                coordinates: [
+                  [26.05, 44.436],
+                  [26.15, 44.436],
+                ],
+              },
+            },
+            {
+              type: 'Feature',
+              properties: {},
+              geometry: {
+                type: 'LineString',
+                coordinates: [
+                  [26.098, 44.405],
+                  [26.098, 44.485],
+                ],
+              },
+            },
+            {
+              type: 'Feature',
+              properties: {},
+              geometry: {
+                type: 'LineString',
+                coordinates: [
+                  [-122.46, 37.775],
+                  [-122.38, 37.795],
+                ],
+              },
+            },
+          ],
+        },
+      },
+    },
+    layers: [
+      {
+        id: 'background',
+        type: 'background',
+        paint: { 'background-color': landBg },
+      },
+      {
+        id: 'parks',
+        type: 'fill',
+        source: 'std-offline-parks',
+        paint: { 'fill-color': parkFill, 'fill-opacity': 0.9 },
+      },
+      {
+        id: 'water-line',
+        type: 'line',
+        source: 'std-offline-water',
+        paint: { 'line-color': waterColor, 'line-width': 12 },
+      },
+      {
+        id: 'road-casing',
+        type: 'line',
+        source: 'std-offline-roads',
+        paint: { 'line-color': roadCasing, 'line-width': 9 },
+      },
+      {
+        id: 'road-core',
+        type: 'line',
+        source: 'std-offline-roads',
+        paint: { 'line-color': roadMajor, 'line-width': 6 },
+      },
+    ],
+  };
+}
 
 type Props = {
   reports: Report[];
@@ -59,23 +207,32 @@ export function StandardMapCanvas({
   const markersRef = useRef<MapLibreMarker[]>([]);
   const userMarkerRef = useRef<MapLibreMarker | null>(null);
   const currentStyleRef = useRef<string>(isDark ? STYLE_DARK : STYLE_LIGHT);
-  const fallbackActiveRef = useRef<boolean>(false);
+  const fallbackTierRef = useRef<0 | 1 | 2>(0); // 0=openfreemap, 1=osm, 2=offline vector
+  const [useStaticFallback, setUseStaticFallback] = useState(false);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
+    const isOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
     const initialLat = reports[0]?.lat ?? (language === 'ro' ? 44.4362 : 37.7852);
     const initialLng = reports[0]?.lng ?? (language === 'ro' ? 26.0911 : -122.4081);
     const initialStyle = isDark ? STYLE_DARK : STYLE_LIGHT;
     currentStyleRef.current = initialStyle;
+    fallbackTierRef.current = isOfflineNow ? 2 : 0;
 
-    const map = new MapLibreMap({
-      container: containerRef.current,
-      style: initialStyle,
-      center: [initialLng, initialLat],
-      zoom: 12.2,
-      attributionControl: false,
-    });
+    let map: MapLibreMap;
+    try {
+      map = new MapLibreMap({
+        container: containerRef.current,
+        style: isOfflineNow ? buildOfflineStandardVectorStyle(isDark) : initialStyle,
+        center: [initialLng, initialLat],
+        zoom: 12.2,
+        attributionControl: false,
+      });
+    } catch {
+      setUseStaticFallback(true);
+      return;
+    }
 
     map.addControl(
       new AttributionControl({
@@ -84,11 +241,45 @@ export function StandardMapCanvas({
       'bottom-left'
     );
 
-    map.on('error', () => {
-      if (fallbackActiveRef.current) return;
-      fallbackActiveRef.current = true;
-      map.setStyle(OSM_RASTER_FALLBACK_STYLE);
+    let styleLoaded = isOfflineNow;
+    const activateOfflineStyle = () => {
+      if (fallbackTierRef.current === 2) return;
+      fallbackTierRef.current = 2;
+      try {
+        map.setStyle(buildOfflineStandardVectorStyle(isDark));
+      } catch {
+        setUseStaticFallback(true);
+      }
+    };
+
+    map.once('load', () => {
+      styleLoaded = true;
     });
+    map.once('styledata', () => {
+      styleLoaded = true;
+    });
+
+    map.on('error', () => {
+      if (fallbackTierRef.current === 0) {
+        fallbackTierRef.current = 1;
+        styleLoaded = false;
+        try {
+          map.setStyle(OSM_RASTER_FALLBACK_STYLE);
+        } catch {
+          activateOfflineStyle();
+        }
+        return;
+      }
+      if (fallbackTierRef.current === 1 && !styleLoaded) {
+        activateOfflineStyle();
+      }
+    });
+
+    const offlineTimer = window.setTimeout(() => {
+      if (!styleLoaded) {
+        activateOfflineStyle();
+      }
+    }, 4500);
 
     mapRef.current = map;
 
@@ -116,6 +307,7 @@ export function StandardMapCanvas({
     }, 120);
 
     return () => {
+      window.clearTimeout(offlineTimer);
       window.clearTimeout(resizeTimer);
       resizeObserver.disconnect();
       markersRef.current.forEach((m) => m.remove());
@@ -129,7 +321,13 @@ export function StandardMapCanvas({
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || fallbackActiveRef.current) return;
+    if (!map) return;
+
+    if (fallbackTierRef.current === 2) {
+      map.setStyle(buildOfflineStandardVectorStyle(isDark));
+      return;
+    }
+    if (fallbackTierRef.current === 1) return;
 
     const targetStyle = isDark ? STYLE_DARK : STYLE_LIGHT;
     if (currentStyleRef.current !== targetStyle) {
@@ -229,6 +427,22 @@ export function StandardMapCanvas({
       mapRef.current.flyTo({ center: [match.lng, match.lat], zoom: 15.5, duration: 600 });
     }
   }, [focusReportId, allReports, onSelectReport]);
+
+  if (useStaticFallback) {
+    return (
+      <OfflineFallbackMap
+        variant="standard"
+        reports={reports}
+        allReports={allReports}
+        mapFilter={mapFilter}
+        language={language}
+        isDark={isDark}
+        focusReportId={focusReportId}
+        onSelectReport={onSelectReport}
+        handleRef={handleRef}
+      />
+    );
+  }
 
   return <div ref={containerRef} data-map-provider="standard-map" className="h-full w-full" />;
 }

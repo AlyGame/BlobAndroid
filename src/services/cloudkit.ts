@@ -1,3 +1,4 @@
+import { getRuntimeConfig } from '../config/runtimeConfig';
 import type {
   Appearance,
   CloudKitConfig,
@@ -124,8 +125,10 @@ export async function hashPassword(password: string): Promise<string> {
 }
 
 export function loadCloudKitConfig(): CloudKitConfig {
-  const envContainer = import.meta.env.VITE_CLOUDKIT_CONTAINER_ID as string | undefined;
-  const envToken = import.meta.env.VITE_CLOUDKIT_API_TOKEN as string | undefined;
+  const runtime = getRuntimeConfig();
+  const envContainer = runtime.cloudKitContainerId;
+  const envToken = runtime.cloudKitApiToken;
+  const envMode = runtime.cloudKitEnv;
 
   try {
     const raw = readStorage(STORAGE_KEYS.cloudkit);
@@ -135,7 +138,7 @@ export function loadCloudKitConfig(): CloudKitConfig {
         enabled: Boolean(parsed.enabled && parsed.containerIdentifier && parsed.apiToken),
         containerIdentifier: parsed.containerIdentifier || envContainer || '',
         apiToken: parsed.apiToken || envToken || '',
-        environment: parsed.environment === 'production' ? 'production' : 'development',
+        environment: parsed.environment === 'production' ? 'production' : envMode,
         lastSyncedAt: parsed.lastSyncedAt,
       };
     }
@@ -147,7 +150,7 @@ export function loadCloudKitConfig(): CloudKitConfig {
     enabled: Boolean(envContainer && envToken),
     containerIdentifier: envContainer || '',
     apiToken: envToken || '',
-    environment: 'development',
+    environment: envMode,
   };
 }
 

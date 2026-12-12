@@ -16,6 +16,7 @@ import {
   verifyAdminCredentials,
   verifyPartnerCredentials,
 } from '../services/cloudkit';
+import { getAssetUrl } from '../utils/platform';
 
 type Props = {
   language: Language;
@@ -162,7 +163,7 @@ export function PortalAuthView({
       >
         <div className="flex items-center gap-3 whitespace-nowrap shrink-0">
           <img
-            src="/assets/blob-logo.png"
+            src={getAssetUrl('assets/blob-logo.png')}
             alt="Blob"
             className="h-8 w-8 rounded-[9px] object-cover shadow-sm"
           />

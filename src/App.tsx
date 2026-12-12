@@ -71,7 +71,7 @@ import {
 import { PortalAuthView } from './components/PortalAuthView';
 import { PartnerDashboard } from './components/PartnerDashboard';
 import { AdminDashboard } from './components/AdminDashboard';
-import { isIOSDevice } from './utils/platform';
+import { getAppPlatform } from './utils/platform';
 
 const VALID_TABS: ReadonlySet<Tab> = new Set(['scan', 'map', 'rewards', 'profile']);
 
@@ -225,7 +225,7 @@ export default function App() {
   useEffect(() => {
     const root = document.documentElement;
     root.setAttribute('data-theme', isDark ? 'dark' : 'light');
-    root.setAttribute('data-platform', isIOSDevice() ? 'ios' : 'web');
+    root.setAttribute('data-platform', getAppPlatform());
     if (isDark) {
       root.classList.add('dark');
     } else {

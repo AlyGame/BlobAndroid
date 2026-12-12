@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Blob</string>
+    <string name="title_activity_main">Blob</string>
+    <string name="package_name">eco.blob.app</string>
+    <string name="custom_url_scheme">eco.blob.app</string>
+</resources>

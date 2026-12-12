@@ -5,11 +5,22 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 3000",
-    "build": "vite build",
+    "config:mobile": "node scripts/generate-mobile-config.mjs",
+    "build": "node scripts/generate-mobile-config.mjs && vite build",
+    "build:mobile": "node scripts/generate-mobile-config.mjs --mode production && vite build",
+    "build:ios": "npm run build:mobile && npx cap sync ios",
+    "build:android": "npm run build:mobile && npx cap sync android",
+    "cap:sync": "npx cap sync",
+    "open:ios": "npx cap open ios",
+    "open:android": "npx cap open android",
     "preview": "vite preview --host 0.0.0.0 --port 3000",
     "lint": "tsc --noEmit"
   },
   "dependencies": {
+    "@capacitor/android": "^8.7.1",
+    "@capacitor/cli": "^8.7.1",
+    "@capacitor/core": "^8.7.1",
+    "@capacitor/ios": "^8.7.1",
     "@tailwindcss/vite": "^4.3.5",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

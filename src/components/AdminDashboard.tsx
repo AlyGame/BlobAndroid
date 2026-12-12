@@ -54,6 +54,7 @@ import type {
   Reward,
   ThemeColors,
 } from '../types';
+import { getAssetUrl } from '../utils/platform';
 
 const STYLE_LIGHT = 'https://tiles.openfreemap.org/styles/liberty';
 const STYLE_DARK = 'https://tiles.openfreemap.org/styles/dark';
@@ -154,19 +155,29 @@ export function AdminDashboard({
   useEffect(() => {
     if (section !== 'zones' || !mapContainerRef.current || mapRef.current) return;
 
-    const map = new MapLibreMap({
-      container: mapContainerRef.current,
-      style: isDark ? STYLE_DARK : STYLE_LIGHT,
-      center: [26.0911, 44.4362],
-      zoom: 11.4,
-      attributionControl: false,
-    });
+    let map: MapLibreMap;
+    try {
+      map = new MapLibreMap({
+        container: mapContainerRef.current,
+        style: isDark ? STYLE_DARK : STYLE_LIGHT,
+        center: [26.0911, 44.4362],
+        zoom: 11.4,
+        attributionControl: false,
+      });
+    } catch {
+      return;
+    }
+
     map.addControl(new NavigationControl({ showCompass: false }), 'top-right');
 
     map.on('error', () => {
       if (fallbackActiveRef.current) return;
       fallbackActiveRef.current = true;
-      map.setStyle(OSM_FALLBACK_STYLE);
+      try {
+        map.setStyle(OSM_FALLBACK_STYLE);
+      } catch {
+        // ignore offline style error
+      }
     });
 
     mapRef.current = map;
@@ -241,7 +252,7 @@ export function AdminDashboard({
           <SidebarHeader>
             <div className="flex items-center gap-2.5 px-2 py-1.5">
               <img
-                src="/assets/blob-logo.png"
+                src={getAssetUrl('assets/blob-logo.png')}
                 alt="Blob"
                 className="h-7 w-7 rounded-[8px] object-cover"
               />

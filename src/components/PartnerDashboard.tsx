@@ -40,6 +40,7 @@ import type {
   RewardRedemption,
   ThemeColors,
 } from '../types';
+import { getAssetUrl } from '../utils/platform';
 
 type Props = {
   session: PortalSession;
@@ -195,7 +196,7 @@ export function PartnerDashboard({
           <SidebarHeader>
             <div className="flex items-center gap-2.5 px-2 py-1.5">
               <img
-                src="/assets/blob-logo.png"
+                src={getAssetUrl('assets/blob-logo.png')}
                 alt="Blob"
                 className="h-7 w-7 rounded-[8px] object-cover"
               />

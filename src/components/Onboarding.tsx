@@ -13,6 +13,7 @@ import {
 import { copy, GREEN, IOS_BLUE } from '../copy';
 import type { Language, ThemeColors } from '../types';
 import { FlagRO, FlagUK } from './BlobIcons';
+import { getAssetUrl } from '../utils/platform';
 
 type Props = {
   name: string;
@@ -87,7 +88,7 @@ export function Onboarding({
         {/* Center App Icon + Title */}
         <div className="mt-[22px] flex flex-col items-center text-center">
           <img
-            src="/assets/blob-logo.png"
+            src={getAssetUrl('assets/blob-logo.png')}
             alt="Blob"
             className="h-[82px] w-[82px] rounded-[21px] object-cover shadow-[0_10px_24px_rgba(0,153,77,0.22)]"
           />
