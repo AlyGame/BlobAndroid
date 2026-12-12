@@ -58,8 +58,14 @@ export const copy: Record<
     light: string;
     dark: string;
     cancel: string;
+    all: string;
     yours: string;
     community: string;
+    pts: string;
+    thisMonth: string;
+    nearbyScans: string;
+    nearbyScan: string;
+    liveScoreHint: string;
     noCamera: string;
     uploadPhoto: string;
     scanning: string;
@@ -232,8 +238,14 @@ export const copy: Record<
     light: 'Luminos',
     dark: 'Întunecat',
     cancel: 'Anulează',
+    all: 'Toate',
     yours: 'Ale tale',
     community: 'Comunitate',
+    pts: 'pct',
+    thisMonth: 'Luna aceasta',
+    nearbyScans: 'scanări în zonă',
+    nearbyScan: 'scanare în zonă',
+    liveScoreHint: 'Scor live calculat din scanările publice din zona în care te afli acum.',
     noCamera: 'Permite accesul la cameră sau încarcă o fotografie pentru scanare.',
     uploadPhoto: 'Încarcă fotografie',
     scanning: 'Se analizează zona...',
@@ -406,8 +418,14 @@ export const copy: Record<
     light: 'Light',
     dark: 'Dark',
     cancel: 'Cancel',
+    all: 'All',
     yours: 'Yours',
     community: 'Community',
+    pts: 'pts',
+    thisMonth: 'This month',
+    nearbyScans: 'nearby scans',
+    nearbyScan: 'nearby scan',
+    liveScoreHint: 'Live score calculated from public scans around where you stand right now.',
     noCamera: 'Allow camera access or upload a photo to scan.',
     uploadPhoto: 'Upload photo',
     scanning: 'Analyzing area...',

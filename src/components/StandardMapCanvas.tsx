@@ -35,11 +35,11 @@ const OSM_RASTER_FALLBACK_STYLE: StyleSpecification = {
 };
 
 function buildOfflineStandardVectorStyle(dark: boolean): StyleSpecification {
-  const landBg = dark ? '#1A1D1B' : '#ECEFE9';
-  const parkFill = dark ? '#1F3326' : '#CFE9CA';
-  const waterColor = dark ? '#182C3C' : '#A9D6F5';
-  const roadMajor = dark ? '#383C3A' : '#FFFFFF';
-  const roadCasing = dark ? '#272A28' : '#D8D4C9';
+  const landBg = dark ? '#1B2432' : '#ECEFE9';
+  const parkFill = dark ? '#142E27' : '#CFE9CA';
+  const waterColor = dark ? '#0F1824' : '#A9D6F5';
+  const roadMajor = dark ? '#2D3A4B' : '#FFFFFF';
+  const roadCasing = dark ? '#1E2836' : '#D8D4C9';
 
   return {
     version: 8,
@@ -344,18 +344,26 @@ export function StandardMapCanvas({
     markersRef.current = [];
 
     reports.forEach((report) => {
-      const isClean = report.status === 'cleaned' || report.score <= 4;
-      const color = isClean ? '#28CD41' : report.score <= 7 ? '#FF9F0A' : '#FF3B30';
+      const eco10 = Math.max(1.0, Math.min(10.0, 10.5 - report.score * 0.65));
+      const eco100 = Math.round(eco10 * 10);
+      const isClean = report.status === 'cleaned' || eco10 >= 7.5;
+      const color = isClean ? '#30D158' : eco10 >= 6.0 ? '#FF9F0A' : '#FF453A';
       const haloBg = isClean
-        ? 'rgba(40, 205, 65, 0.16)'
-        : report.score <= 7
+        ? 'rgba(48, 209, 88, 0.16)'
+        : eco10 >= 6.0
           ? 'rgba(255, 159, 10, 0.18)'
-          : 'rgba(255, 59, 48, 0.18)';
+          : 'rgba(255, 69, 58, 0.22)';
       const haloBorder = isClean
-        ? 'rgba(40, 205, 65, 0.38)'
-        : report.score <= 7
-          ? 'rgba(255, 159, 10, 0.42)'
-          : 'rgba(255, 59, 48, 0.42)';
+        ? 'rgba(48, 209, 88, 0.34)'
+        : eco10 >= 6.0
+          ? 'rgba(255, 159, 10, 0.36)'
+          : 'rgba(255, 69, 58, 0.36)';
+
+      const nearbyCount = reports.filter(
+        (other) =>
+          Math.abs(other.lat - report.lat) < 0.015 &&
+          Math.abs(other.lng - report.lng) < 0.015
+      ).length;
 
       const wrap = document.createElement('div');
       wrap.className = 'blob-map-marker-wrap';
@@ -365,20 +373,35 @@ export function StandardMapCanvas({
       zone.style.backgroundColor = haloBg;
       zone.style.borderColor = haloBorder;
 
+      const pinStack = document.createElement('div');
+      pinStack.className = 'blob-map-pin-stack';
+
       const badge = document.createElement('button');
       badge.type = 'button';
       badge.className = 'blob-map-badge';
       badge.style.backgroundColor = color;
-      badge.textContent = String(report.score);
-      badge.setAttribute('aria-label', `${report.title}, ${report.score}/10`);
+      badge.textContent = String(eco100);
+      badge.setAttribute('aria-label', `${report.title}, ${eco100}/100`);
       badge.addEventListener('click', (e) => {
         e.stopPropagation();
         onSelectReport(report);
         map.easeTo({ center: [report.lng, report.lat], duration: 420 });
       });
 
+      if (nearbyCount > 1) {
+        const countBadge = document.createElement('span');
+        countBadge.className = 'blob-map-cluster-count';
+        countBadge.textContent = String(nearbyCount);
+        badge.appendChild(countBadge);
+      }
+
+      const stem = document.createElement('span');
+      stem.className = 'blob-map-stem';
+
+      pinStack.appendChild(badge);
+      pinStack.appendChild(stem);
       wrap.appendChild(zone);
-      wrap.appendChild(badge);
+      wrap.appendChild(pinStack);
 
       const marker = new MapLibreMarker({ element: wrap, anchor: 'center' })
         .setLngLat([report.lng, report.lat])

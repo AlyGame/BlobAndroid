@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { GREEN } from '../copy';
 import type { Language, MapFilter, Report } from '../types';
 import type { AppleMapHandle } from './AppleMapView';
 
@@ -68,11 +67,11 @@ export function OfflineFallbackMap({
     });
   }, [reports, center.lat, center.lng]);
 
-  const landBg = isDark ? '#1A1D1B' : variant === 'apple' ? '#EFECE4' : '#ECEFE9';
-  const roadColor = isDark ? '#2E3330' : '#FFFFFF';
-  const roadStroke = isDark ? '#232624' : '#D8D4C9';
-  const parkColor = isDark ? '#1F3326' : '#CFE9CA';
-  const waterColor = isDark ? '#182C3C' : '#A9D6F5';
+  const landBg = isDark ? '#1B2432' : variant === 'apple' ? '#EFECE4' : '#ECEFE9';
+  const roadColor = isDark ? '#2D3A4B' : '#FFFFFF';
+  const roadStroke = isDark ? '#1E2836' : '#D8D4C9';
+  const parkColor = isDark ? '#142E27' : '#CFE9CA';
+  const waterColor = isDark ? '#0F1824' : '#A9D6F5';
 
   return (
     <div
@@ -112,18 +111,25 @@ export function OfflineFallbackMap({
       </svg>
 
       {projectedMarkers.map(({ report, leftPct, topPct }) => {
-        const isClean = report.status === 'cleaned' || report.score <= 4;
-        const pinColor = isClean ? GREEN : report.score <= 7 ? '#FF9F0A' : '#FF3B30';
+        const eco10 = Math.max(1.0, Math.min(10.0, 10.5 - report.score * 0.65));
+        const eco100 = Math.round(eco10 * 10);
+        const isClean = report.status === 'cleaned' || eco10 >= 7.5;
+        const pinColor = isClean ? '#30D158' : eco10 >= 6.0 ? '#FF9F0A' : '#FF453A';
         const haloBg = isClean
-          ? 'rgba(40, 205, 65, 0.18)'
-          : report.score <= 7
-            ? 'rgba(255, 159, 10, 0.2)'
-            : 'rgba(255, 59, 48, 0.2)';
+          ? 'rgba(48, 209, 88, 0.16)'
+          : eco10 >= 6.0
+            ? 'rgba(255, 159, 10, 0.18)'
+            : 'rgba(255, 69, 58, 0.22)';
         const haloBorder = isClean
-          ? 'rgba(40, 205, 65, 0.42)'
-          : report.score <= 7
-            ? 'rgba(255, 159, 10, 0.45)'
-            : 'rgba(255, 59, 48, 0.45)';
+          ? 'rgba(48, 209, 88, 0.34)'
+          : eco10 >= 6.0
+            ? 'rgba(255, 159, 10, 0.36)'
+            : 'rgba(255, 69, 58, 0.36)';
+        const nearbyCount = reports.filter(
+          (other) =>
+            Math.abs(other.lat - report.lat) < 0.015 &&
+            Math.abs(other.lng - report.lng) < 0.015
+        ).length;
 
         return (
           <div
@@ -140,19 +146,25 @@ export function OfflineFallbackMap({
               className="blob-map-zone"
               style={{ backgroundColor: haloBg, borderColor: haloBorder }}
             />
-            <button
-              type="button"
-              className="blob-map-badge"
-              style={{ backgroundColor: pinColor }}
-              aria-label={`${report.title}, ${report.score}/10`}
-              onClick={(e) => {
-                e.stopPropagation();
-                onSelectReport(report);
-                setCenter({ lat: report.lat, lng: report.lng });
-              }}
-            >
-              {report.score}
-            </button>
+            <div className="blob-map-pin-stack">
+              <button
+                type="button"
+                className="blob-map-badge"
+                style={{ backgroundColor: pinColor }}
+                aria-label={`${report.title}, ${eco100}/100`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelectReport(report);
+                  setCenter({ lat: report.lat, lng: report.lng });
+                }}
+              >
+                {eco100}
+                {nearbyCount > 1 && (
+                  <span className="blob-map-cluster-count">{nearbyCount}</span>
+                )}
+              </button>
+              <span className="blob-map-stem" />
+            </div>
           </div>
         );
       })}

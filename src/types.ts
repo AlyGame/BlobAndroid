@@ -23,7 +23,7 @@ export type Report = {
 export type Tab = 'scan' | 'map' | 'rewards' | 'profile';
 export type Language = 'ro' | 'en';
 export type Appearance = 'automatic' | 'light' | 'dark';
-export type MapFilter = 'mine' | 'community';
+export type MapFilter = 'all' | 'mine' | 'community';
 
 export type NotificationSettings = {
   weeklySummary: boolean;

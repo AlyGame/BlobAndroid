@@ -73,7 +73,12 @@ export function MapView({
   const [locating, setLocating] = useState(false);
 
   const visibleReports = useMemo(() => {
-    const list = mapFilter === 'mine' ? reports : communityReports;
+    const list =
+      mapFilter === 'all'
+        ? [...reports, ...communityReports]
+        : mapFilter === 'mine'
+          ? reports
+          : communityReports;
     return list.filter((r) => r.status !== 'archived');
   }, [mapFilter, reports, communityReports]);
 
@@ -170,13 +175,13 @@ export function MapView({
         )}
       </MapErrorBoundary>
 
-      {/* Top-Left Glisse Liquid Glass SegmentedControl */}
+      {/* Top-Left Glisse Liquid Glass SegmentedControl (All · Yours · Community) */}
       <div
-        className="absolute left-[16px] z-[1000] max-w-[calc(100%-32px)]"
+        className="absolute left-[14px] z-[1000] max-w-[calc(100%-28px)]"
         style={{ top: 'calc(14px + env(safe-area-inset-top, 0px))' }}
       >
         <SegmentedControl
-          size="lg"
+          size="md"
           className="blob-map-segmented"
           value={mapFilter}
           onValueChange={(val) => {
@@ -185,9 +190,21 @@ export function MapView({
           }}
           items={[
             {
+              value: 'all',
+              label: (
+                <span className="flex items-center justify-center gap-[5px]">
+                  <span
+                    className="h-[7px] w-[7px] shrink-0 rounded-full"
+                    style={{ backgroundColor: '#0A84FF' }}
+                  />
+                  <span className="whitespace-nowrap">{t.all}</span>
+                </span>
+              ),
+            },
+            {
               value: 'mine',
               label: (
-                <span className="flex items-center justify-center gap-[6px]">
+                <span className="flex items-center justify-center gap-[5px]">
                   <span
                     className="h-[7px] w-[7px] shrink-0 rounded-full"
                     style={{ backgroundColor: isDark ? '#30D158' : '#16A34A' }}
@@ -199,9 +216,9 @@ export function MapView({
             {
               value: 'community',
               label: (
-                <span className="flex items-center justify-center gap-[6px]">
+                <span className="flex items-center justify-center gap-[5px]">
                   <span
-                    className="h-[8px] w-[8px] shrink-0 rounded-full border-[1.5px]"
+                    className="h-[7px] w-[7px] shrink-0 rounded-full border-[1.5px]"
                     style={{ borderColor: isDark ? '#D1D1D6' : '#52525B' }}
                   />
                   <span className="whitespace-nowrap">{t.community}</span>
@@ -277,7 +294,7 @@ export function MapView({
       <Glass
         variant="regular"
         interactive
-        className="!absolute right-[16px] bottom-[calc(96px+env(safe-area-inset-bottom,0px))] z-[990] flex h-[50px] w-[50px] items-center justify-center rounded-full !bg-white/88 dark:!bg-[#1c1c1e]/88 shadow-[0_4px_18px_rgba(0,0,0,0.16)] transition-opacity"
+        className="!absolute right-[16px] bottom-[calc(96px+env(safe-area-inset-bottom,0px))] z-[990] flex h-[48px] w-[48px] items-center justify-center rounded-full !bg-white/88 dark:!bg-[#242c38]/82 shadow-[0_4px_18px_rgba(0,0,0,0.28)] transition-opacity"
         style={{
           opacity: selectedReport ? 0 : 1,
           pointerEvents: selectedReport ? 'none' : 'auto',
@@ -295,8 +312,8 @@ export function MapView({
         >
           <Navigation
             size={20}
-            color={GREEN}
-            fill={GREEN}
+            color="#30D158"
+            fill="#30D158"
             className={locating ? 'animate-pulse' : ''}
           />
         </button>

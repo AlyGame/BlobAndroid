@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { ChevronRight } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, ChevronRight } from 'lucide-react';
 import { copy, GREEN } from '../copy';
 import type { Language, Report, ThemeColors } from '../types';
 import {
@@ -15,6 +15,7 @@ type Props = {
   username: string;
   language: Language;
   reports: Report[];
+  communityReports: Report[];
   availablePoints: number;
   colors: ThemeColors;
   isDark: boolean;
@@ -29,6 +30,7 @@ export function ScanView({
   username,
   language,
   reports,
+  communityReports,
   availablePoints,
   colors,
   isDark,
@@ -39,16 +41,21 @@ export function ScanView({
 }: Props) {
   const t = copy[language];
 
-  // Calculate dynamic eco score: 10.0 when no reports, or average impact from user scans
-  const rawScore = reports.length
-    ? Math.max(
-        1.0,
-        Math.min(
-          10.0,
-          reports.reduce((acc, r) => acc + (10.5 - r.score * 0.65), 0) / reports.length
-        )
-      )
-    : 10.0;
+  const nearbyPublicReports = useMemo(() => {
+    const activeCommunity = communityReports.filter(
+      (r) => r.status !== 'archived' && (language === 'ro' ? r.lng > 0 : r.lng < 0)
+    );
+    const activeMine = reports.filter((r) => r.status !== 'archived');
+    return activeCommunity.length > 0 ? [...activeMine, ...activeCommunity] : activeMine;
+  }, [reports, communityReports, language]);
+
+  const rawScore = useMemo(() => {
+    if (nearbyPublicReports.length === 0) return 10.0;
+    const avg =
+      nearbyPublicReports.reduce((acc, r) => acc + (10.5 - r.score * 0.65), 0) /
+      nearbyPublicReports.length;
+    return Math.max(1.0, Math.min(10.0, avg));
+  }, [nearbyPublicReports]);
 
   const targetProgress = rawScore / 10;
   const [animatedProgress, setAnimatedProgress] = useState(0);
@@ -62,7 +69,7 @@ export function ScanView({
 
   const ecoScoreText = rawScore.toFixed(1);
   const ringColor =
-    rawScore >= 7.5 ? '#28CD41' : rawScore >= 4.5 ? '#FF9F0A' : '#FF3B30';
+    rawScore >= 7.5 ? '#30D158' : rawScore >= 4.5 ? '#FF9F0A' : '#FF453A';
 
   const qualityLabel =
     rawScore >= 8.0
@@ -73,16 +80,24 @@ export function ScanView({
           ? t.qualityModerate
           : t.qualityPoor;
 
-  const radius = 82;
+  const radius = 84;
   const strokeWidth = 14;
   const circumference = 2 * Math.PI * radius;
   const dashOffset = circumference * (1 - animatedProgress);
 
-  const monthlyDelta = reports.length ? `+${reports.length}` : '+0';
+  const now = new Date();
+  const thisMonthCount = reports.filter((r) => {
+    const d = new Date(r.timestamp);
+    return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
+  }).length;
+  const monthlyDelta = `+${thisMonthCount}`;
+
+  const nearbyCount = nearbyPublicReports.length;
+  const isWarningScore = rawScore < 7.5;
 
   return (
     <div
-      className="tab-enter blob-scroll-pad flex flex-col gap-[20px] px-[20px]"
+      className="tab-enter blob-scroll-pad flex flex-col gap-[18px] px-[20px]"
       style={{ paddingTop: 'calc(14px + env(safe-area-inset-top, 0px))' }}
     >
       {/* Greeting Header */}
@@ -105,17 +120,18 @@ export function ScanView({
         <button
           type="button"
           onClick={onShowPoints}
-          className="mt-[10px] flex h-[38px] shrink-0 items-center gap-[6px] rounded-full px-[11px] transition-transform active:scale-95"
+          className="mt-[10px] flex h-[36px] shrink-0 items-center gap-[7px] rounded-full border px-[11px] transition-transform active:scale-95"
           style={{
-            backgroundColor: isDark ? 'rgba(255,255,255,0.1)' : '#E9E9EC',
+            backgroundColor: isDark ? '#18181B' : '#E9E9EC',
+            borderColor: isDark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.06)',
           }}
         >
-          <StarCircleIcon size={20} bgColor={GREEN} />
+          <StarCircleIcon size={18} bgColor={GREEN} />
           <span
             className="tabular-nums whitespace-nowrap text-[14px] font-semibold"
-            style={{ color: isDark ? '#34D95B' : '#047835' }}
+            style={{ color: isDark ? '#30D158' : '#047835' }}
           >
-            {availablePoints} {t.points}
+            {availablePoints} {t.pts}
           </span>
           <ChevronRight size={14} strokeWidth={2.3} style={{ color: colors.secondary }} />
         </button>
@@ -123,38 +139,42 @@ export function ScanView({
 
       {/* Main Eco Score Card */}
       <div
-        className="flex flex-col items-center rounded-[26px] px-[20px] pt-[24px] pb-[26px] shadow-[0_6px_26px_rgba(0,0,0,0.05)]"
+        className="flex flex-col items-center rounded-[26px] border px-[20px] pt-[24px] pb-[26px]"
         style={{
           backgroundColor: colors.surface,
+          borderColor: colors.border,
+          boxShadow: isDark
+            ? '0 10px 30px rgba(0, 0, 0, 0.35)'
+            : '0 6px 26px rgba(0, 0, 0, 0.05)',
         }}
       >
         <span
-          className="text-[12.5px] font-semibold tracking-[1.2px] uppercase"
+          className="text-[12px] font-semibold tracking-[1.4px] uppercase"
           style={{ color: colors.secondary }}
         >
           {t.eco}
         </span>
 
         {/* SVG Circular Progress Ring */}
-        <div className="relative my-[16px] flex h-[190px] w-[190px] items-center justify-center">
+        <div className="relative my-[16px] flex h-[196px] w-[196px] items-center justify-center">
           <svg
-            width="190"
-            height="190"
-            viewBox="0 0 190 190"
+            width="196"
+            height="196"
+            viewBox="0 0 196 196"
             className="-rotate-90"
             aria-hidden="true"
           >
             <circle
-              cx="95"
-              cy="95"
+              cx="98"
+              cy="98"
               r={radius}
               fill="none"
-              stroke={isDark ? 'rgba(255,255,255,0.1)' : '#E5E5EA'}
+              stroke={isDark ? '#2C2C2E' : '#E5E5EA'}
               strokeWidth={strokeWidth}
             />
             <circle
-              cx="95"
-              cy="95"
+              cx="98"
+              cy="98"
               r={radius}
               fill="none"
               stroke={ringColor}
@@ -163,7 +183,8 @@ export function ScanView({
               strokeDasharray={circumference}
               strokeDashoffset={dashOffset}
               style={{
-                transition: 'stroke-dashoffset 850ms cubic-bezier(0.22, 1, 0.36, 1), stroke 300ms ease',
+                transition:
+                  'stroke-dashoffset 850ms cubic-bezier(0.22, 1, 0.36, 1), stroke 300ms ease',
               }}
             />
           </svg>
@@ -176,7 +197,7 @@ export function ScanView({
               {ecoScoreText}
             </span>
             <span
-              className="mt-[4px] text-[15px] font-normal"
+              className="mt-[4px] text-[14.5px] font-normal"
               style={{ color: colors.secondary }}
             >
               {t.outOf}
@@ -184,24 +205,31 @@ export function ScanView({
           </div>
         </div>
 
-        {/* Quality Capsule Badge */}
+        {/* Nearby Scans / Quality Capsule */}
         <div
-          className="flex items-center gap-[7px] rounded-full px-[15px] py-[7px]"
+          className="flex items-center gap-[7px] rounded-full border px-[14px] py-[6px]"
           style={{
-            backgroundColor: isDark ? 'rgba(255,255,255,0.1)' : '#EAEAEF',
+            backgroundColor: isDark ? '#252528' : '#EAEAEF',
+            borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.04)',
           }}
         >
-          <LeafFilledIcon size={16} color={ringColor} />
-          <span className="text-[14.5px] font-semibold" style={{ color: colors.text }}>
-            {qualityLabel}
+          {nearbyCount > 0 && isWarningScore ? (
+            <AlertTriangle size={15} color={ringColor} fill={ringColor} strokeWidth={1.8} />
+          ) : (
+            <LeafFilledIcon size={15} color={ringColor} />
+          )}
+          <span className="tabular-nums text-[14px] font-semibold" style={{ color: colors.text }}>
+            {nearbyCount > 0
+              ? `${nearbyCount} ${nearbyCount === 1 ? t.nearbyScan : t.nearbyScans}`
+              : qualityLabel}
           </span>
         </div>
 
         <p
-          className="mt-[14px] max-w-[270px] text-center text-[14.5px] leading-[1.38]"
+          className="mt-[14px] max-w-[280px] text-center text-[13.5px] leading-[1.4]"
           style={{ color: colors.secondary }}
         >
-          {reports.length ? t.nearbyHint : t.firstScanHint}
+          {nearbyCount > 0 ? t.liveScoreHint : t.firstScanHint}
         </p>
       </div>
 
@@ -209,16 +237,16 @@ export function ScanView({
       <button
         type="button"
         onClick={onOpenCamera}
-        className="flex h-[56px] w-full items-center justify-center gap-[9px] rounded-full text-[17px] font-semibold text-white shadow-[0_8px_22px_rgba(40,205,65,0.3)] transition-transform active:scale-[0.97]"
+        className="flex h-[56px] w-full items-center justify-center gap-[9px] rounded-full text-[16.5px] font-semibold text-white shadow-[0_8px_22px_rgba(40,205,65,0.28)] transition-transform active:scale-[0.97]"
         style={{
-          background: 'linear-gradient(180deg, #2FD147 0%, #22BD3B 100%)',
+          background: 'linear-gradient(180deg, #2FD158 0%, #24BD42 100%)',
         }}
       >
         <ViewfinderIcon size={20} color="#FFFFFF" strokeWidth={2.2} />
         <span>{t.scanArea}</span>
       </button>
 
-      {/* Activitate Section */}
+      {/* Activity Section */}
       <div>
         <h2
           className="mb-[10px] text-[20px] font-bold tracking-[-0.3px]"
@@ -228,23 +256,27 @@ export function ScanView({
         </h2>
 
         <div
-          className="overflow-hidden rounded-[22px] shadow-[0_4px_20px_rgba(0,0,0,0.045)]"
+          className="overflow-hidden rounded-[22px] border"
           style={{
             backgroundColor: colors.surface,
+            borderColor: colors.border,
+            boxShadow: isDark
+              ? '0 6px 22px rgba(0, 0, 0, 0.28)'
+              : '0 4px 20px rgba(0, 0, 0, 0.045)',
           }}
         >
           <button
             type="button"
             onClick={onOpenZones}
-            className="flex min-h-[60px] w-full items-center gap-[13px] px-[16px] text-left transition-colors active:bg-black/[0.03]"
+            className="flex min-h-[60px] w-full items-center gap-[13px] px-[16px] text-left transition-colors active:bg-white/[0.04]"
           >
             <div
               className="flex h-[36px] w-[36px] shrink-0 items-center justify-center rounded-[10px]"
               style={{
-                backgroundColor: isDark ? 'rgba(40, 205, 65, 0.16)' : '#E6F8EC',
+                backgroundColor: isDark ? 'rgba(48, 209, 88, 0.15)' : '#E6F8EC',
               }}
             >
-              <PinDiscIcon size={19} color={GREEN} />
+              <PinDiscIcon size={19} color={isDark ? '#30D158' : GREEN} />
             </div>
             <span className="flex-1 text-[15.5px] font-medium" style={{ color: colors.text }}>
               {t.zones}
@@ -255,7 +287,7 @@ export function ScanView({
             >
               {reports.length}
             </span>
-            <ChevronRight size={16} strokeWidth={2.2} style={{ color: '#C7C7CC' }} />
+            <ChevronRight size={16} strokeWidth={2.2} style={{ color: isDark ? '#5A5A60' : '#C7C7CC' }} />
           </button>
 
           <div className="ml-[65px] h-[0.5px]" style={{ backgroundColor: colors.border }} />
@@ -263,94 +295,29 @@ export function ScanView({
           <button
             type="button"
             onClick={onOpenTrend}
-            className="flex min-h-[60px] w-full items-center gap-[13px] px-[16px] text-left transition-colors active:bg-black/[0.03]"
+            className="flex min-h-[60px] w-full items-center gap-[13px] px-[16px] text-left transition-colors active:bg-white/[0.04]"
           >
             <div
               className="flex h-[36px] w-[36px] shrink-0 items-center justify-center rounded-[10px]"
               style={{
-                backgroundColor: isDark ? 'rgba(40, 205, 65, 0.16)' : '#E6F8EC',
+                backgroundColor: isDark ? 'rgba(48, 209, 88, 0.15)' : '#E6F8EC',
               }}
             >
-              <TrendBoxIcon size={19} color={GREEN} />
+              <TrendBoxIcon size={19} color={isDark ? '#30D158' : GREEN} />
             </div>
             <span className="flex-1 text-[15.5px] font-medium" style={{ color: colors.text }}>
               {t.trend}
             </span>
             <span
               className="tabular-nums mr-[2px] text-[15px] font-semibold"
-              style={{ color: GREEN }}
+              style={{ color: isDark ? '#30D158' : GREEN }}
             >
               {monthlyDelta}
             </span>
-            <ChevronRight size={16} strokeWidth={2.2} style={{ color: '#C7C7CC' }} />
+            <ChevronRight size={16} strokeWidth={2.2} style={{ color: isDark ? '#5A5A60' : '#C7C7CC' }} />
           </button>
         </div>
       </div>
-
-      {/* Recent Scans list appears when user has scans */}
-      {reports.length > 0 && (
-        <div>
-          <h3
-            className="mb-[10px] text-[17px] font-bold tracking-[-0.2px]"
-            style={{ color: colors.text }}
-          >
-            {t.recent}
-          </h3>
-          <div className="flex flex-col gap-[10px]">
-            {reports.slice(0, 3).map((r) => {
-              const isClean = r.score <= 4 || r.status === 'cleaned';
-              const badgeColor = isClean ? GREEN : r.score <= 7 ? '#FF9F0A' : '#FF3B30';
-              return (
-                <button
-                  key={r.id}
-                  type="button"
-                  onClick={onOpenZones}
-                  className="flex min-h-[64px] w-full items-center gap-[12px] rounded-[18px] px-[14px] py-[10px] text-left shadow-[0_3px_14px_rgba(0,0,0,0.04)] transition-transform active:scale-[0.99]"
-                  style={{ backgroundColor: colors.surface }}
-                >
-                  {r.photoDataUrl ? (
-                    <img
-                      src={r.photoDataUrl}
-                      alt={r.title}
-                      className="h-[42px] w-[42px] shrink-0 rounded-[12px] object-cover"
-                    />
-                  ) : (
-                    <div
-                      className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-[12px]"
-                      style={{ backgroundColor: `${badgeColor}18` }}
-                    >
-                      <LeafFilledIcon size={19} color={badgeColor} />
-                    </div>
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <div
-                      className="truncate text-[14.5px] font-semibold"
-                      style={{ color: colors.text }}
-                    >
-                      {r.title}
-                    </div>
-                    <div
-                      className="truncate text-[12.5px]"
-                      style={{ color: colors.secondary }}
-                    >
-                      {r.date} · {r.place}
-                    </div>
-                  </div>
-                  <div
-                    className="tabular-nums flex h-[32px] min-w-[32px] items-center justify-center rounded-full px-2 text-[13.5px] font-bold"
-                    style={{
-                      backgroundColor: `${badgeColor}18`,
-                      color: badgeColor,
-                    }}
-                  >
-                    {r.score}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
     </div>
   );
 }

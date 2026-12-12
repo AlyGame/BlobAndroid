@@ -48,11 +48,11 @@ const APPLE_VECTOR_LIGHT = 'https://basemaps.cartocdn.com/gl/voyager-gl-style/st
 const APPLE_VECTOR_DARK = 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json';
 
 function buildOfflineAppleVectorStyle(dark: boolean): StyleSpecification {
-  const landBg = dark ? '#1A1D1B' : '#EFECE4';
-  const parkFill = dark ? '#1F3326' : '#CFE9CA';
-  const waterColor = dark ? '#182C3C' : '#A9D6F5';
-  const roadMajor = dark ? '#383C3A' : '#FFFFFF';
-  const roadCasing = dark ? '#272A28' : '#DCD8CE';
+  const landBg = dark ? '#1B2432' : '#EFECE4';
+  const parkFill = dark ? '#142E27' : '#CFE9CA';
+  const waterColor = dark ? '#0F1824' : '#A9D6F5';
+  const roadMajor = dark ? '#2D3A4B' : '#FFFFFF';
+  const roadCasing = dark ? '#1E2836' : '#DCD8CE';
 
   return {
     version: 8,
@@ -411,21 +411,22 @@ function loadMapKitJS(token: string, language: Language): Promise<boolean> {
 }
 
 function getReportPinColor(report: Report): string {
-  if (report.status === 'cleaned') return '#28CD41';
-  if (report.score <= 4) return '#28CD41';
-  if (report.score <= 7) return '#FF9F0A';
-  return '#FF3B30';
+  const eco10 = Math.max(1.0, Math.min(10.0, 10.5 - report.score * 0.65));
+  if (report.status === 'cleaned' || eco10 >= 7.5) return '#30D158';
+  if (eco10 >= 6.0) return '#FF9F0A';
+  return '#FF453A';
 }
 
 function getReportHaloColors(report: Report): { fill: string; border: string } {
-  const isClean = report.status === 'cleaned' || report.score <= 4;
+  const eco10 = Math.max(1.0, Math.min(10.0, 10.5 - report.score * 0.65));
+  const isClean = report.status === 'cleaned' || eco10 >= 7.5;
   if (isClean) {
-    return { fill: 'rgba(40, 205, 65, 0.16)', border: 'rgba(40, 205, 65, 0.38)' };
+    return { fill: 'rgba(48, 209, 88, 0.16)', border: 'rgba(48, 209, 88, 0.34)' };
   }
-  if (report.score <= 7) {
-    return { fill: 'rgba(255, 159, 10, 0.18)', border: 'rgba(255, 159, 10, 0.42)' };
+  if (eco10 >= 6.0) {
+    return { fill: 'rgba(255, 159, 10, 0.18)', border: 'rgba(255, 159, 10, 0.36)' };
   }
-  return { fill: 'rgba(255, 59, 48, 0.18)', border: 'rgba(255, 59, 48, 0.42)' };
+  return { fill: 'rgba(255, 69, 58, 0.22)', border: 'rgba(255, 69, 58, 0.36)' };
 }
 
 export function AppleMapView({
@@ -759,6 +760,12 @@ export function AppleMapView({
     reports.forEach((report) => {
       const color = getReportPinColor(report);
       const halo = getReportHaloColors(report);
+      const eco100 = Math.round(Math.max(1.0, Math.min(10.0, 10.5 - report.score * 0.65)) * 10);
+      const nearbyCount = reports.filter(
+        (other) =>
+          Math.abs(other.lat - report.lat) < 0.015 &&
+          Math.abs(other.lng - report.lng) < 0.015
+      ).length;
 
       const wrap = document.createElement('div');
       wrap.className = 'blob-map-marker-wrap';
@@ -768,20 +775,35 @@ export function AppleMapView({
       zone.style.backgroundColor = halo.fill;
       zone.style.borderColor = halo.border;
 
+      const pinStack = document.createElement('div');
+      pinStack.className = 'blob-map-pin-stack';
+
       const badge = document.createElement('button');
       badge.type = 'button';
       badge.className = 'blob-map-badge';
       badge.style.backgroundColor = color;
-      badge.textContent = String(report.score);
-      badge.setAttribute('aria-label', `${report.title}, ${report.score}/10`);
+      badge.textContent = String(eco100);
+      badge.setAttribute('aria-label', `${report.title}, ${eco100}/100`);
       badge.addEventListener('click', (e) => {
         e.stopPropagation();
         onSelectReport(report);
         vectorMap.easeTo({ center: [report.lng, report.lat], duration: 420 });
       });
 
+      if (nearbyCount > 1) {
+        const countBadge = document.createElement('span');
+        countBadge.className = 'blob-map-cluster-count';
+        countBadge.textContent = String(nearbyCount);
+        badge.appendChild(countBadge);
+      }
+
+      const stem = document.createElement('span');
+      stem.className = 'blob-map-stem';
+
+      pinStack.appendChild(badge);
+      pinStack.appendChild(stem);
       wrap.appendChild(zone);
-      wrap.appendChild(badge);
+      wrap.appendChild(pinStack);
 
       const marker = new MapLibreMarker({ element: wrap, anchor: 'center' })
         .setLngLat([report.lng, report.lat])

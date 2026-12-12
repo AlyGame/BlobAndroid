@@ -219,7 +219,7 @@ export function loadPersistedState(): {
   const appearance: Appearance =
     savedAppearance === 'light' || savedAppearance === 'dark' || savedAppearance === 'automatic'
       ? savedAppearance
-      : 'automatic';
+      : 'dark';
 
   let notifications: NotificationSettings = {
     weeklySummary: true,

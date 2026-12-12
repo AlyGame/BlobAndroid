@@ -99,8 +99,8 @@ export function RewardsView({
 
       {/* Eco Balance Hero Card */}
       <div
-        className="flex flex-col items-center rounded-[26px] px-[20px] pt-[22px] pb-[22px] shadow-[0_6px_26px_rgba(0,0,0,0.05)]"
-        style={{ backgroundColor: colors.surface }}
+        className="flex flex-col items-center rounded-[26px] border px-[20px] pt-[22px] pb-[22px] shadow-[0_6px_26px_rgba(0,0,0,0.05)]"
+        style={{ backgroundColor: colors.surface, borderColor: colors.border }}
       >
         <span
           className="text-[12px] font-semibold tracking-[1.2px] uppercase"
@@ -174,8 +174,8 @@ export function RewardsView({
               return (
                 <div
                   key={reward.id}
-                  className="flex flex-col gap-[12px] rounded-[22px] p-[16px] shadow-[0_4px_20px_rgba(0,0,0,0.045)]"
-                  style={{ backgroundColor: colors.surface }}
+                  className="flex flex-col gap-[12px] rounded-[22px] border p-[16px] shadow-[0_4px_20px_rgba(0,0,0,0.045)]"
+                  style={{ backgroundColor: colors.surface, borderColor: colors.border }}
                 >
                   <div className="flex items-start gap-[12px]">
                     <div
@@ -256,8 +256,8 @@ export function RewardsView({
             redemptions.map((item) => (
               <div
                 key={item.id}
-                className="flex items-center gap-[12px] rounded-[22px] p-[16px] shadow-[0_4px_20px_rgba(0,0,0,0.045)]"
-                style={{ backgroundColor: colors.surface }}
+                className="flex items-center gap-[12px] rounded-[22px] border p-[16px] shadow-[0_4px_20px_rgba(0,0,0,0.045)]"
+                style={{ backgroundColor: colors.surface, borderColor: colors.border }}
               >
                 <div
                   className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-[13px]"

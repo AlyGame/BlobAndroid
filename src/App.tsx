@@ -174,7 +174,7 @@ export default function App() {
   );
 
   const [tab, setTab] = useState<Tab>(() => getInitialTab());
-  const [mapFilter, setMapFilter] = useState<MapFilter>('mine');
+  const [mapFilter, setMapFilter] = useState<MapFilter>('all');
   const [focusReportId, setFocusReportId] = useState<string | null>(null);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [pendingCapture, setPendingCapture] = useState<{
@@ -276,13 +276,13 @@ export default function App() {
 
   const colors: ThemeColors = isDark
     ? {
-        bg: '#0D0E0D',
-        surface: '#1C1C1E',
-        surfaceSecondary: '#2C2C2E',
-        text: '#F5F5F7',
-        secondary: '#98989F',
-        border: 'rgba(255, 255, 255, 0.12)',
-        nav: 'rgba(28, 28, 30, 0.84)',
+        bg: '#000000',
+        surface: '#171719',
+        surfaceSecondary: '#242426',
+        text: '#FFFFFF',
+        secondary: '#8E8E93',
+        border: 'rgba(255, 255, 255, 0.08)',
+        nav: 'rgba(24, 24, 28, 0.80)',
       }
     : {
         bg: '#F2F2F7',
@@ -807,7 +807,7 @@ export default function App() {
     <div
       className="flex h-[100dvh] w-full justify-center overflow-hidden"
       style={{
-        backgroundColor: isDark ? '#050505' : '#E5E5EA',
+        backgroundColor: isDark ? '#000000' : '#E5E5EA',
       }}
     >
       {/* Discrete Desktop-Only Entry Point to Partner & Admin Portal */}
@@ -859,13 +859,14 @@ export default function App() {
                   username={username}
                   language={language}
                   reports={reports}
+                  communityReports={communityReports}
                   availablePoints={availablePoints}
                   colors={colors}
                   isDark={isDark}
                   onOpenCamera={() => setCameraOpen(true)}
                   onOpenZones={() => setActiveSheet('zones')}
                   onOpenTrend={() => setActiveSheet('trend')}
-                  onShowPoints={() => setActiveSheet('points')}
+                  onShowPoints={() => setTab('rewards')}
                 />
               )}
 
@@ -904,6 +905,7 @@ export default function App() {
                   avatarDataUrl={avatarDataUrl}
                   language={language}
                   reports={reports}
+                  availablePoints={availablePoints}
                   appearance={appearance}
                   colors={colors}
                   isDark={isDark}
@@ -912,6 +914,9 @@ export default function App() {
                   onOpenNotifications={() => setActiveSheet('notifications')}
                   onOpenPrivacy={() => setActiveSheet('privacy')}
                   onOpenHelp={() => setActiveSheet('help')}
+                  onOpenZones={() => setActiveSheet('zones')}
+                  onOpenPoints={() => setTab('rewards')}
+                  onOpenTrend={() => setActiveSheet('trend')}
                   onSignOut={() => {
                     setDialog({
                       title: t.signOut,
@@ -930,11 +935,34 @@ export default function App() {
                       ],
                     });
                   }}
+                  onDeleteAccount={() => {
+                    setDialog({
+                      title: t.delete,
+                      message: t.deleteConfirm,
+                      actions: [
+                        {
+                          label: t.delete,
+                          variant: 'destructive',
+                          onPress: () => {
+                            clearAllBlobStorage();
+                            setOnboarded(false);
+                            setReports([]);
+                            setName('');
+                            setUsername('');
+                            setPasswordHash('');
+                            setAvatarDataUrl(undefined);
+                            setTab('scan');
+                          },
+                        },
+                        { label: t.cancel, variant: 'cancel' },
+                      ],
+                    });
+                  }}
                 />
               )}
             </main>
 
-            {/* Floating Glisse Liquid Glass Tab Bar */}
+            {/* Floating Glisse Liquid Glass 4-Tab Bar (Scan · Map · Rewards · Profile) */}
             <div className="blob-tabbar-dock">
               <TabBar
                 aria-label={language === 'ro' ? 'Navigare principală' : 'Primary navigation'}
@@ -953,13 +981,13 @@ export default function App() {
                         viewBox="0 0 24 24"
                         fill="none"
                         stroke="currentColor"
-                        strokeWidth={2}
+                        strokeWidth={2.1}
                         strokeLinecap="round"
                         strokeLinejoin="round"
                         aria-hidden="true"
                       >
                         <path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2" />
-                        <circle cx="12" cy="12" r="2.5" />
+                        <circle cx="12" cy="12" r="2.2" fill={tab === 'scan' ? 'currentColor' : 'none'} />
                       </svg>
                     ),
                   },
@@ -969,7 +997,7 @@ export default function App() {
                     icon: (
                       <svg
                         viewBox="0 0 24 24"
-                        fill="none"
+                        fill={tab === 'map' ? 'currentColor' : 'none'}
                         stroke="currentColor"
                         strokeWidth={2}
                         strokeLinecap="round"
@@ -977,8 +1005,11 @@ export default function App() {
                         aria-hidden="true"
                       >
                         <path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3V6z" />
-                        <path d="M9 3v15" />
-                        <path d="M15 6v15" />
+                        <path
+                          d="M9 3v15M15 6v15"
+                          stroke={tab === 'map' ? (isDark ? '#1c1c1e' : '#ffffff') : 'currentColor'}
+                          strokeWidth={1.8}
+                        />
                       </svg>
                     ),
                   },
@@ -995,9 +1026,20 @@ export default function App() {
                         strokeLinejoin="round"
                         aria-hidden="true"
                       >
-                        <rect x="3" y="8" width="18" height="4" rx="1" />
+                        <rect
+                          x="3"
+                          y="8"
+                          width="18"
+                          height="4"
+                          rx="1"
+                          fill={tab === 'rewards' ? 'currentColor' : 'none'}
+                        />
                         <path d="M12 8v13" />
-                        <path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7" />
+                        <path
+                          d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7"
+                          fill={tab === 'rewards' ? 'currentColor' : 'none'}
+                          fillOpacity={tab === 'rewards' ? 0.22 : 0}
+                        />
                         <path d="M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5" />
                       </svg>
                     ),
@@ -1008,7 +1050,7 @@ export default function App() {
                     icon: (
                       <svg
                         viewBox="0 0 24 24"
-                        fill="none"
+                        fill={tab === 'profile' ? 'currentColor' : 'none'}
                         stroke="currentColor"
                         strokeWidth={2}
                         strokeLinecap="round"

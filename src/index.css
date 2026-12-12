@@ -57,9 +57,9 @@
 
 /* Glisse TabBar tailored for Blob's 4-tab Apple Liquid Glass navigation */
 .blob-tab-bar.lg-tab-bar[data-icons] {
-  --lg-tab-width: clamp(68px, calc((min(100vw, 440px) - 36px) / 4), 94px);
-  --lg-tab-height: 54px;
-  --lg-tab-inset: 4px;
+  --lg-tab-width: clamp(68px, calc((min(100vw, 440px) - 36px) / 4), 92px);
+  --lg-tab-height: 56px;
+  --lg-tab-inset: 5px;
   --lg-foreground: #18181b;
   --lg-muted: rgba(24, 24, 27, 0.66);
   --lg-fill: #0b8f3a;
@@ -69,42 +69,42 @@
 }
 
 .blob-tab-bar.lg-tab-bar > .lg-tab-bar-glass {
-  --lg-glass: rgba(255, 255, 255, 0.68);
+  --lg-glass: rgba(255, 255, 255, 0.72);
   --lg-blur: 24px;
   --lg-saturate: 1.85;
-  --lg-edge: rgba(255, 255, 255, 0.65);
+  --lg-edge: rgba(255, 255, 255, 0.68);
   --lg-drop: rgba(0, 0, 0, 0.14);
 }
 
 [data-platform="ios"] .blob-tab-bar.lg-tab-bar > .lg-tab-bar-glass {
-  --lg-glass: rgba(255, 255, 255, 0.62);
+  --lg-glass: rgba(255, 255, 255, 0.66);
   --lg-blur: 26px;
   --lg-saturate: 1.95;
   --lg-rim-shine: 0.42;
 }
 
 :is([data-theme="dark"], .dark) .blob-tab-bar.lg-tab-bar[data-icons] {
-  --lg-foreground: #f4f4f5;
-  --lg-muted: rgba(244, 244, 245, 0.66);
+  --lg-foreground: #f5f5f7;
+  --lg-muted: rgba(245, 245, 247, 0.88);
   --lg-fill: #30d158;
   --lg-tab-selected: #30d158;
-  --lg-tab-selection: rgba(255, 255, 255, 0.14);
+  --lg-tab-selection: rgba(255, 255, 255, 0.12);
   --lg-tab-well: rgba(255, 255, 255, 0.08);
 }
 
 :is([data-theme="dark"], .dark) .blob-tab-bar.lg-tab-bar > .lg-tab-bar-glass {
-  --lg-glass: rgba(30, 30, 34, 0.72);
-  --lg-blur: 24px;
-  --lg-saturate: 1.75;
+  --lg-glass: rgba(26, 26, 30, 0.8);
+  --lg-blur: 26px;
+  --lg-saturate: 1.8;
   --lg-edge: rgba(255, 255, 255, 0.16);
-  --lg-drop: rgba(0, 0, 0, 0.42);
+  --lg-drop: rgba(0, 0, 0, 0.55);
 }
 
 [data-platform="ios"]:is([data-theme="dark"], .dark) .blob-tab-bar.lg-tab-bar > .lg-tab-bar-glass {
-  --lg-glass: rgba(28, 28, 32, 0.68);
-  --lg-blur: 26px;
-  --lg-saturate: 1.85;
-  --lg-rim-shine: 0.2;
+  --lg-glass: rgba(24, 24, 28, 0.76);
+  --lg-blur: 28px;
+  --lg-saturate: 1.9;
+  --lg-rim-shine: 0.24;
 }
 
 .blob-tab-bar .lg-tab-icon > svg {
@@ -184,10 +184,10 @@
   --lg-segment-thumb: rgba(255, 255, 255, 0.22);
 }
 
-/* Hartă top switcher: high-contrast frosted glass over bright light & dark map tiles */
+/* Hartă top switcher: 3-segment frosted glass pill (All · Yours · Community) */
 .blob-map-segmented.lg-segmented {
-  --lg-tab-width: clamp(110px, 31vw, 130px);
-  --lg-tab-height: 40px;
+  --lg-tab-width: auto;
+  --lg-tab-height: 36px;
   --lg-segment-track: rgba(118, 118, 128, 0.14);
   --lg-segment-thumb: #ffffff;
   --lg-segment-label: #111827;
@@ -197,25 +197,27 @@
   --lg-glass: rgba(248, 248, 251, 0.84);
   --lg-blur: 22px;
   --lg-saturate: 1.85;
+  --lg-edge: rgba(255, 255, 255, 0.65);
   --lg-drop: rgba(0, 0, 0, 0.14);
 }
 
 :is([data-theme="dark"], .dark) .blob-map-segmented.lg-segmented {
-  --lg-segment-track: rgba(255, 255, 255, 0.1);
-  --lg-segment-thumb: #3a3a3c;
+  --lg-segment-track: rgba(255, 255, 255, 0.08);
+  --lg-segment-thumb: rgba(255, 255, 255, 0.16);
   --lg-segment-label: #ffffff;
 }
 
 :is([data-theme="dark"], .dark) .blob-map-segmented.lg-segmented > .lg-tab-bar-glass {
-  --lg-glass: rgba(26, 26, 30, 0.84);
+  --lg-glass: rgba(34, 42, 54, 0.72);
   --lg-blur: 22px;
-  --lg-saturate: 1.75;
+  --lg-saturate: 1.8;
+  --lg-edge: rgba(255, 255, 255, 0.16);
   --lg-drop: rgba(0, 0, 0, 0.42);
 }
 
 .blob-map-segmented.lg-segmented :is(.lg-tab, .lg-tab-copy) {
   white-space: nowrap;
-  padding-inline: 10px;
+  padding-inline: 12px;
   font-size: 13px;
   font-weight: 600;
 }
@@ -229,7 +231,7 @@
 
 .dark .maplibregl-map,
 .dark .blob-apple-map {
-  background: #1a1d1b;
+  background: #171f2a;
 }
 
 .blob-mobile-map .maplibregl-ctrl-bottom-left,
@@ -349,14 +351,14 @@
   }
 }
 
-/* Custom iOS Zone Halo & Numeric Score Badge Marker */
+/* Custom iOS Zone Halo, Numeric Score Pin, Stem & Cluster Count Badge */
 .blob-map-marker-wrap {
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 56px;
-  height: 56px;
+  width: 118px;
+  height: 118px;
   pointer-events: none;
 }
 
@@ -364,28 +366,36 @@
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  border: 1.5px solid transparent;
+  border: 1px solid transparent;
   pointer-events: none;
   transition: transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
+.blob-map-pin-stack {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+}
+
 .blob-map-badge {
   position: relative;
-  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: center;
-  min-width: 28px;
-  height: 28px;
-  padding: 0 6px;
+  min-width: 34px;
+  height: 34px;
+  padding: 0 7px;
   border-radius: 9999px;
-  border: 2.5px solid #ffffff;
+  border: 2px solid rgba(255, 255, 255, 0.28);
   color: #ffffff;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   line-height: 1;
   font-variant-numeric: tabular-nums;
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
   pointer-events: auto;
   cursor: pointer;
   transition: transform 180ms cubic-bezier(0.34, 1.56, 0.64, 1);
@@ -393,21 +403,50 @@
 
 .blob-map-badge:hover,
 .blob-map-badge:active {
-  transform: scale(1.14);
+  transform: scale(1.12);
+}
+
+.blob-map-cluster-count {
+  position: absolute;
+  top: -5px;
+  right: -6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 9999px;
+  background: #ff9f0a;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.32);
+}
+
+.blob-map-stem {
+  width: 2.5px;
+  height: 7px;
+  margin-top: 2px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
 }
 
 .blob-user-pulse {
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: #28CD41;
-  border: 3px solid #ffffff;
-  box-shadow: 0 0 0 6px rgba(40, 205, 65, 0.22), 0 3px 10px rgba(0, 0, 0, 0.25);
+  background: #30d158;
+  border: 3px solid rgba(229, 229, 234, 0.95);
+  box-shadow: 0 0 0 5px rgba(48, 209, 88, 0.2), 0 3px 10px rgba(0, 0, 0, 0.32);
 }
 
 .blob-ios-user-dot {
-  background: #007AFF;
-  box-shadow: 0 0 0 6px rgba(0, 122, 255, 0.22), 0 3px 10px rgba(0, 0, 0, 0.25);
+  background: #30d158;
+  box-shadow: 0 0 0 5px rgba(48, 209, 88, 0.2), 0 3px 10px rgba(0, 0, 0, 0.32);
 }
 
 /* Hide scrollbars while keeping smooth native scroll */

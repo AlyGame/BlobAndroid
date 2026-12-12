@@ -1,6 +1,17 @@
 import React, { useRef } from 'react';
-import { Bell, Camera, ChevronRight, HelpCircle, Lock, LogOut, User } from 'lucide-react';
-import { copy, GREEN, IOS_BLUE } from '../copy';
+import {
+  Bell,
+  CalendarCheck,
+  Camera,
+  ChevronRight,
+  HelpCircle,
+  Lock,
+  LogOut,
+  Star,
+  Trash2,
+  User,
+} from 'lucide-react';
+import { copy, GREEN } from '../copy';
 import type { Appearance, Language, Report, ThemeColors } from '../types';
 import { ContrastHalfIcon, LeafFilledIcon, PinDiscIcon } from './BlobIcons';
 
@@ -10,6 +21,7 @@ type Props = {
   avatarDataUrl?: string;
   language: Language;
   reports: Report[];
+  availablePoints: number;
   appearance: Appearance;
   colors: ThemeColors;
   isDark: boolean;
@@ -18,7 +30,11 @@ type Props = {
   onOpenNotifications: () => void;
   onOpenPrivacy: () => void;
   onOpenHelp: () => void;
+  onOpenZones: () => void;
+  onOpenPoints: () => void;
+  onOpenTrend: () => void;
   onSignOut: () => void;
+  onDeleteAccount: () => void;
 };
 
 export function ProfileView({
@@ -27,6 +43,7 @@ export function ProfileView({
   avatarDataUrl,
   language,
   reports,
+  availablePoints,
   appearance,
   colors,
   isDark,
@@ -35,7 +52,11 @@ export function ProfileView({
   onOpenNotifications,
   onOpenPrivacy,
   onOpenHelp,
+  onOpenZones,
+  onOpenPoints,
+  onOpenTrend,
   onSignOut,
+  onDeleteAccount,
 }: Props) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const t = copy[language];
@@ -52,6 +73,12 @@ export function ProfileView({
         )
       ).toFixed(1)
     : '10.0';
+
+  const now = new Date();
+  const thisMonthCount = reports.filter((r) => {
+    const d = new Date(r.timestamp);
+    return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
+  }).length;
 
   const handleAvatarSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -78,9 +105,20 @@ export function ProfileView({
     reader.readAsDataURL(file);
   };
 
+  const statCardStyle: React.CSSProperties = {
+    backgroundColor: colors.surface,
+    borderColor: colors.border,
+    boxShadow: isDark
+      ? '0 6px 20px rgba(0, 0, 0, 0.28)'
+      : '0 4px 16px rgba(0, 0, 0, 0.045)',
+  };
+
+  const pointsLabel = language === 'ro' ? 'Puncte' : 'Points';
+  const zonesLabel = language === 'ro' ? 'Zone' : 'Zones';
+
   return (
     <div
-      className="tab-enter blob-scroll-pad flex flex-col gap-[20px] px-[20px]"
+      className="tab-enter blob-scroll-pad flex flex-col gap-[18px] px-[20px]"
       style={{ paddingTop: 'calc(16px + env(safe-area-inset-top, 0px))' }}
     >
       <h1
@@ -90,125 +128,182 @@ export function ProfileView({
         {t.profileTab}
       </h1>
 
-      {/* Centered Avatar & Identity (Exact match to iOS Screenshot 2) */}
-      <div className="flex flex-col items-center pt-[2px]">
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
-          className="relative flex h-[92px] w-[92px] items-center justify-center rounded-full transition-transform active:scale-95"
-          style={{
-            backgroundColor: isDark ? '#2C2C2E' : '#EAEAEF',
-            border: isDark
-              ? '1.5px solid rgba(255,255,255,0.12)'
-              : '1.5px solid rgba(0,0,0,0.08)',
-          }}
-          aria-label={avatarDataUrl ? t.changePhoto : t.addPhoto}
-        >
-          {avatarDataUrl ? (
-            <img
-              src={avatarDataUrl}
-              alt={name || username}
-              className="h-full w-full rounded-full object-cover"
-            />
-          ) : (
-            <User size={44} color="#9E9EA4" fill="#9E9EA4" />
-          )}
-
-          <span
-            className="absolute -right-[2px] -bottom-[2px] flex h-[28px] w-[28px] items-center justify-center rounded-full shadow-[0_2px_8px_rgba(0,0,0,0.15)]"
+      {/* 2-Column Asymmetric Profile Header: Left Avatar + Identity | Right 2x2 KPI Grid */}
+      <div className="flex items-center gap-[14px]">
+        <div className="flex w-[114px] shrink-0 flex-col items-center">
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="relative flex h-[92px] w-[92px] items-center justify-center rounded-full border transition-transform active:scale-95"
             style={{
-              backgroundColor: isDark ? '#3A3A3C' : '#FFFFFF',
+              backgroundColor: isDark ? '#242426' : '#EAEAEF',
+              borderColor: isDark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.08)',
             }}
+            aria-label={avatarDataUrl ? t.changePhoto : t.addPhoto}
           >
-            <Camera size={14} color={isDark ? '#FFFFFF' : '#1C1C1E'} fill={isDark ? '#FFFFFF' : '#1C1C1E'} />
-          </span>
-        </button>
+            {avatarDataUrl ? (
+              <img
+                src={avatarDataUrl}
+                alt={name || username}
+                className="h-full w-full rounded-full object-cover"
+              />
+            ) : (
+              <User size={44} color={isDark ? '#6E6E73' : '#9E9EA4'} fill={isDark ? '#6E6E73' : '#9E9EA4'} />
+            )}
 
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/*"
-          className="hidden"
-          onChange={handleAvatarSelect}
-        />
+            <span
+              className="absolute -right-[2px] -bottom-[2px] flex h-[28px] w-[28px] items-center justify-center rounded-full border-2 shadow-[0_2px_8px_rgba(0,0,0,0.28)]"
+              style={{
+                backgroundColor: isDark ? '#2C2C2E' : '#FFFFFF',
+                borderColor: colors.bg,
+              }}
+            >
+              <Camera
+                size={13}
+                color={isDark ? '#FFFFFF' : '#1C1C1E'}
+                fill={isDark ? '#FFFFFF' : '#1C1C1E'}
+              />
+            </span>
+          </button>
 
-        <div
-          className="mt-[12px] text-[22px] leading-tight font-bold tracking-[-0.3px]"
-          style={{ color: colors.text }}
-        >
-          {name || username || 'Blob'}
-        </div>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={handleAvatarSelect}
+          />
 
-        <div className="mt-[2px] text-[14.5px]" style={{ color: colors.secondary }}>
-          @{username || 'user'}
-        </div>
-
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
-          className="mt-[2px] flex min-h-[44px] items-center justify-center rounded-full px-[14px] text-[14px] font-medium transition-opacity active:opacity-65"
-          style={{ color: IOS_BLUE }}
-        >
-          {avatarDataUrl ? t.changePhoto : t.addPhoto}
-        </button>
-      </div>
-
-      {/* 2 Equal Stat Cards (Exact match to iOS Screenshot 2) */}
-      <div className="grid grid-cols-2 gap-[14px]">
-        <div
-          className="flex min-h-[126px] flex-col items-center justify-center rounded-[22px] px-[12px] py-[16px] shadow-[0_4px_20px_rgba(0,0,0,0.045)]"
-          style={{ backgroundColor: colors.surface }}
-        >
           <div
-            className="mb-[10px] flex h-[38px] w-[38px] items-center justify-center rounded-full"
-            style={{
-              backgroundColor: isDark ? 'rgba(40, 205, 65, 0.16)' : '#E6F8EC',
-            }}
-          >
-            <PinDiscIcon size={19} color={GREEN} />
-          </div>
-          <span
-            className="tabular-nums text-[26px] leading-none font-bold"
+            className="mt-[12px] w-full truncate text-center text-[19px] leading-tight font-bold tracking-[-0.3px]"
             style={{ color: colors.text }}
           >
-            {reports.length}
-          </span>
-          <span className="mt-[6px] text-[13px]" style={{ color: colors.secondary }}>
-            {t.zones}
-          </span>
+            {name || username || 'Blob'}
+          </div>
+
+          <div
+            className="mt-[2px] w-full truncate text-center text-[13.5px]"
+            style={{ color: colors.secondary }}
+          >
+            @{username || 'user'}
+          </div>
         </div>
 
-        <div
-          className="flex min-h-[126px] flex-col items-center justify-center rounded-[22px] px-[12px] py-[16px] shadow-[0_4px_20px_rgba(0,0,0,0.045)]"
-          style={{ backgroundColor: colors.surface }}
-        >
+        {/* Right 2x2 Stat Grid */}
+        <div className="grid min-w-0 flex-1 grid-cols-2 gap-[10px]">
+          <button
+            type="button"
+            onClick={onOpenZones}
+            className="flex min-h-[104px] flex-col items-center justify-center rounded-[20px] border px-[10px] py-[12px] transition-transform active:scale-[0.97]"
+            style={statCardStyle}
+          >
+            <div
+              className="mb-[7px] flex h-[32px] w-[32px] items-center justify-center rounded-full"
+              style={{
+                backgroundColor: isDark ? 'rgba(48, 209, 88, 0.16)' : '#E6F8EC',
+              }}
+            >
+              <PinDiscIcon size={17} color={isDark ? '#30D158' : GREEN} />
+            </div>
+            <span
+              className="tabular-nums text-[22px] leading-none font-bold"
+              style={{ color: colors.text }}
+            >
+              {reports.length}
+            </span>
+            <span className="mt-[4px] truncate text-[12px]" style={{ color: colors.secondary }}>
+              {zonesLabel}
+            </span>
+          </button>
+
           <div
-            className="mb-[10px] flex h-[38px] w-[38px] items-center justify-center rounded-full"
-            style={{
-              backgroundColor: isDark ? 'rgba(40, 205, 65, 0.16)' : '#E6F8EC',
-            }}
+            className="flex min-h-[104px] flex-col items-center justify-center rounded-[20px] border px-[10px] py-[12px]"
+            style={statCardStyle}
           >
-            <LeafFilledIcon size={18} color={GREEN} />
+            <div
+              className="mb-[7px] flex h-[32px] w-[32px] items-center justify-center rounded-full"
+              style={{
+                backgroundColor: isDark ? 'rgba(32, 201, 151, 0.16)' : '#E4F7F2',
+              }}
+            >
+              <LeafFilledIcon size={16} color="#20C997" />
+            </div>
+            <span
+              className="tabular-nums text-[22px] leading-none font-bold"
+              style={{ color: colors.text }}
+            >
+              {ecoScore}
+            </span>
+            <span className="mt-[4px] truncate text-[12px]" style={{ color: colors.secondary }}>
+              {t.ecoScoreLabel}
+            </span>
           </div>
-          <span
-            className="tabular-nums text-[26px] leading-none font-bold"
-            style={{ color: colors.text }}
+
+          <button
+            type="button"
+            onClick={onOpenPoints}
+            className="flex min-h-[104px] flex-col items-center justify-center rounded-[20px] border px-[10px] py-[12px] transition-transform active:scale-[0.97]"
+            style={statCardStyle}
           >
-            {ecoScore}
-          </span>
-          <span className="mt-[6px] text-[13px]" style={{ color: colors.secondary }}>
-            {t.ecoScoreLabel}
-          </span>
+            <div
+              className="mb-[7px] flex h-[32px] w-[32px] items-center justify-center rounded-full"
+              style={{
+                backgroundColor: isDark ? 'rgba(255, 159, 10, 0.16)' : '#FFF3E0',
+              }}
+            >
+              <Star size={16} color="#FF9F0A" fill="#FF9F0A" />
+            </div>
+            <span
+              className="tabular-nums text-[22px] leading-none font-bold"
+              style={{ color: colors.text }}
+            >
+              {availablePoints}
+            </span>
+            <span className="mt-[4px] truncate text-[12px]" style={{ color: colors.secondary }}>
+              {pointsLabel}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenTrend}
+            className="flex min-h-[104px] flex-col items-center justify-center rounded-[20px] border px-[10px] py-[12px] transition-transform active:scale-[0.97]"
+            style={statCardStyle}
+          >
+            <div
+              className="mb-[7px] flex h-[32px] w-[32px] items-center justify-center rounded-full"
+              style={{
+                backgroundColor: isDark ? 'rgba(10, 132, 255, 0.16)' : '#E5F2FF',
+              }}
+            >
+              <CalendarCheck size={16} color="#0A84FF" />
+            </div>
+            <span
+              className="tabular-nums text-[22px] leading-none font-bold"
+              style={{ color: colors.text }}
+            >
+              {thisMonthCount}
+            </span>
+            <span className="mt-[4px] truncate text-[12px]" style={{ color: colors.secondary }}>
+              {t.thisMonth}
+            </span>
+          </button>
         </div>
       </div>
 
-      {/* Grouped Settings Card (Exact 4 rows matching iOS Screenshot 2) */}
+      {/* Grouped Settings Card */}
       <div
-        className="overflow-hidden rounded-[22px] shadow-[0_4px_20px_rgba(0,0,0,0.045)]"
-        style={{ backgroundColor: colors.surface }}
+        className="overflow-hidden rounded-[22px] border"
+        style={{
+          backgroundColor: colors.surface,
+          borderColor: colors.border,
+          boxShadow: isDark
+            ? '0 6px 22px rgba(0, 0, 0, 0.28)'
+            : '0 4px 20px rgba(0, 0, 0, 0.045)',
+        }}
       >
         <SettingRow
-          icon={<ContrastHalfIcon size={18} color={GREEN} />}
+          icon={<ContrastHalfIcon size={18} color={isDark ? '#30D158' : GREEN} />}
           label={t.appearance}
           value={appearanceValue}
           colors={colors}
@@ -219,7 +314,7 @@ export function ProfileView({
         <div className="ml-[64px] h-[0.5px]" style={{ backgroundColor: colors.border }} />
 
         <SettingRow
-          icon={<Bell size={18} color={GREEN} fill={GREEN} />}
+          icon={<Bell size={18} color={isDark ? '#30D158' : GREEN} fill={isDark ? '#30D158' : GREEN} />}
           label={t.notifications}
           colors={colors}
           isDark={isDark}
@@ -229,7 +324,7 @@ export function ProfileView({
         <div className="ml-[64px] h-[0.5px]" style={{ backgroundColor: colors.border }} />
 
         <SettingRow
-          icon={<Lock size={18} color={GREEN} fill={GREEN} />}
+          icon={<Lock size={18} color={isDark ? '#30D158' : GREEN} fill={isDark ? '#30D158' : GREEN} />}
           label={t.privacyTab}
           colors={colors}
           isDark={isDark}
@@ -239,7 +334,7 @@ export function ProfileView({
         <div className="ml-[64px] h-[0.5px]" style={{ backgroundColor: colors.border }} />
 
         <SettingRow
-          icon={<HelpCircle size={18} color={GREEN} />}
+          icon={<HelpCircle size={18} color={isDark ? '#30D158' : GREEN} />}
           label={t.help}
           colors={colors}
           isDark={isDark}
@@ -247,20 +342,34 @@ export function ProfileView({
         />
       </div>
 
-      {/* Sign Out Button (Exact match to iOS Screenshot 2) */}
-      <button
-        type="button"
-        onClick={onSignOut}
-        className="flex h-[52px] w-full items-center justify-center gap-[8px] rounded-[16px] border text-[16px] font-semibold transition-transform active:scale-[0.98]"
-        style={{
-          backgroundColor: isDark ? 'rgba(255, 59, 48, 0.14)' : 'rgba(255, 59, 48, 0.08)',
-          borderColor: 'rgba(255, 59, 48, 0.22)',
-          color: '#FF3B30',
-        }}
-      >
-        <LogOut size={18} color="#FF3B30" strokeWidth={2.1} />
-        <span>{t.signOut}</span>
-      </button>
+      {/* Sign Out & Delete Account Buttons */}
+      <div className="flex flex-col gap-[12px]">
+        <button
+          type="button"
+          onClick={onSignOut}
+          className="flex h-[52px] w-full items-center justify-center gap-[8px] rounded-[16px] border text-[16px] font-semibold transition-transform active:scale-[0.98]"
+          style={{
+            backgroundColor: isDark ? 'rgba(255, 69, 58, 0.16)' : 'rgba(255, 59, 48, 0.08)',
+            borderColor: 'rgba(255, 69, 58, 0.28)',
+            color: '#FF453A',
+          }}
+        >
+          <LogOut size={18} color="#FF453A" strokeWidth={2.1} />
+          <span>{t.signOut}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onDeleteAccount}
+          className="flex h-[52px] w-full items-center justify-center gap-[8px] rounded-[16px] text-[16px] font-semibold text-white shadow-[0_8px_22px_rgba(255,59,48,0.28)] transition-transform active:scale-[0.98]"
+          style={{
+            backgroundColor: '#FF453A',
+          }}
+        >
+          <Trash2 size={18} color="#FFFFFF" strokeWidth={2.1} />
+          <span>{t.delete}</span>
+        </button>
+      </div>
     </div>
   );
 }
@@ -284,12 +393,12 @@ function SettingRow({
     <button
       type="button"
       onClick={onClick}
-      className="flex min-h-[60px] w-full items-center gap-[13px] px-[16px] text-left transition-colors active:bg-black/[0.03]"
+      className="flex min-h-[60px] w-full items-center gap-[13px] px-[16px] text-left transition-colors active:bg-white/[0.04]"
     >
       <div
         className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[10px]"
         style={{
-          backgroundColor: isDark ? 'rgba(40, 205, 65, 0.16)' : '#E6F8EC',
+          backgroundColor: isDark ? 'rgba(48, 209, 88, 0.15)' : '#E6F8EC',
         }}
       >
         {icon}
@@ -298,11 +407,11 @@ function SettingRow({
         {label}
       </span>
       {value ? (
-        <span className="mr-[2px] text-[14.5px]" style={{ color: colors.secondary }}>
+        <span className="mr-[2px] text-[14px]" style={{ color: colors.secondary }}>
           {value}
         </span>
       ) : null}
-      <ChevronRight size={16} strokeWidth={2.2} style={{ color: '#C7C7CC' }} />
+      <ChevronRight size={16} strokeWidth={2.2} style={{ color: isDark ? '#5A5A60' : '#C7C7CC' }} />
     </button>
   );
 }
