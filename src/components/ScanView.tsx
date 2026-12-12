@@ -15,6 +15,7 @@ type Props = {
   username: string;
   language: Language;
   reports: Report[];
+  availablePoints: number;
   colors: ThemeColors;
   isDark: boolean;
   onOpenCamera: () => void;
@@ -28,6 +29,7 @@ export function ScanView({
   username,
   language,
   reports,
+  availablePoints,
   colors,
   isDark,
   onOpenCamera,
@@ -79,7 +81,7 @@ export function ScanView({
   const monthlyDelta = reports.length ? `+${reports.length}` : '+0';
 
   return (
-    <div className="tab-enter flex flex-col gap-[20px] px-[20px] pt-[14px] pb-[118px]">
+    <div className="tab-enter blob-scroll-pad flex flex-col gap-[20px] px-[20px] pt-[14px]">
       {/* Greeting Header */}
       <div className="flex items-start justify-between">
         <div>
@@ -100,17 +102,17 @@ export function ScanView({
         <button
           type="button"
           onClick={onShowPoints}
-          className="mt-[14px] flex h-[34px] items-center gap-[6px] rounded-full px-[10px] transition-transform active:scale-95"
+          className="mt-[14px] flex h-[34px] shrink-0 items-center gap-[6px] rounded-full px-[10px] transition-transform active:scale-95"
           style={{
             backgroundColor: isDark ? 'rgba(255,255,255,0.1)' : '#E9E9EC',
           }}
         >
           <StarCircleIcon size={20} bgColor={GREEN} />
           <span
-            className="tabular-nums text-[14px] font-semibold"
-            style={{ color: '#1EB854' }}
+            className="tabular-nums whitespace-nowrap text-[14px] font-semibold"
+            style={{ color: isDark ? '#34D95B' : '#047835' }}
           >
-            {reports.length * 10} {t.points}
+            {availablePoints} {t.points}
           </span>
           <ChevronRight size={14} strokeWidth={2.3} style={{ color: colors.secondary }} />
         </button>
@@ -293,7 +295,7 @@ export function ScanView({
           </h3>
           <div className="flex flex-col gap-[10px]">
             {reports.slice(0, 3).map((r) => {
-              const isClean = r.score <= 4;
+              const isClean = r.score <= 4 || r.status === 'cleaned';
               const badgeColor = isClean ? GREEN : r.score <= 7 ? '#FF9F0A' : '#FF3B30';
               return (
                 <button

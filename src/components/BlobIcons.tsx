@@ -56,46 +56,6 @@ export function ViewfinderIcon({
   );
 }
 
-export function FilledMapIcon({
-  size = 22,
-  color = 'currentColor',
-}: {
-  size?: number;
-  color?: string;
-}) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path
-        d="M3.5 5.6C3.5 5.02 3.86 4.5 4.41 4.3L8.5 2.8V18.4L4.63 19.81C3.99 20.04 3.5 19.57 3.5 18.89V5.6Z"
-        fill={color}
-      />
-      <path d="M10 2.8L14 4.4V21.2L10 19.6V2.8Z" fill={color} />
-      <path
-        d="M15.5 4.4L19.37 2.99C20.01 2.76 20.5 3.23 20.5 3.91V17.2C20.5 17.78 20.14 18.3 19.59 18.5L15.5 20V4.4Z"
-        fill={color}
-      />
-    </svg>
-  );
-}
-
-export function FilledPersonIcon({
-  size = 22,
-  color = 'currentColor',
-}: {
-  size?: number;
-  color?: string;
-}) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <circle cx="12" cy="7.5" r="4" fill={color} />
-      <path
-        d="M4.2 19.4C4.2 15.8 7.5 13.5 12 13.5C16.5 13.5 19.8 15.8 19.8 19.4C19.8 20.1 19.2 20.5 18.5 20.5H5.5C4.8 20.5 4.2 20.1 4.2 19.4Z"
-        fill={color}
-      />
-    </svg>
-  );
-}
-
 export function PinDiscIcon({
   size = 20,
   color = '#28CD41',
@@ -162,28 +122,6 @@ export function StarCircleIcon({
       <circle cx="12" cy="12" r="10.5" fill={bgColor} />
       <path
         d="M12 6.2L13.72 9.69L17.58 10.25L14.79 12.97L15.45 16.81L12 14.99L8.55 16.81L9.21 12.97L6.42 10.25L10.28 9.69L12 6.2Z"
-        fill="#FFFFFF"
-      />
-    </svg>
-  );
-}
-
-export function ShieldLockIcon({
-  size = 18,
-  color = '#8E8E93',
-}: {
-  size?: number;
-  color?: string;
-}) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path
-        d="M12 2.8L4.8 5.8V11.6C4.8 16.2 7.86 20.32 12 21.6C16.14 20.32 19.2 16.2 19.2 11.6V5.8L12 2.8Z"
-        fill={color}
-      />
-      <circle cx="12" cy="10.6" r="1.7" fill="#FFFFFF" />
-      <path
-        d="M11.1 11.8H12.9L13.3 15.2H10.7L11.1 11.8Z"
         fill="#FFFFFF"
       />
     </svg>

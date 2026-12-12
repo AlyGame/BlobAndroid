@@ -24,7 +24,6 @@ type Props = {
   finish: (password: string, includeDemoData: boolean) => void;
   colors: ThemeColors;
   isDark: boolean;
-  onOpenCloudKitSetup: () => void;
 };
 
 export function Onboarding({
@@ -37,7 +36,6 @@ export function Onboarding({
   finish,
   colors,
   isDark,
-  onOpenCloudKitSetup,
 }: Props) {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -262,14 +260,12 @@ export function Onboarding({
           <ArrowRight size={18} strokeWidth={2.4} />
         </button>
 
-        <button
-          type="button"
-          onClick={onOpenCloudKitSetup}
-          className="mt-[10px] w-full text-center text-[11.5px] leading-[1.35] transition-opacity active:opacity-70"
+        <p
+          className="mt-[10px] w-full text-center text-[11.5px] leading-[1.35]"
           style={{ color: colors.secondary }}
         >
           {t.demoFootnote}
-        </button>
+        </p>
       </div>
     </form>
   );

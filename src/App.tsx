@@ -1,4 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Building2 } from 'lucide-react';
+import { Button, TabBar } from 'glisse';
 import { copy, GREEN } from './copy';
 import type {
   Appearance,
@@ -8,47 +10,79 @@ import type {
   Language,
   MapFilter,
   NotificationSettings,
+  PartnerAccount,
+  PartnerStatus,
+  PortalSession,
   Report,
+  ReportStatus,
+  Reward,
+  RewardRedemption,
   Tab,
   ThemeColors,
   WasteCategory,
 } from './types';
 import {
   clearAllBlobStorage,
-  COMMUNITY_DEMO_REPORTS,
+  clearPortalSession,
   createDemoUserReports,
+  deleteReportFromCloudKit,
+  deleteRewardFromCloudKit,
   DEMO_PROFILE_DEFAULTS,
   fetchCommunityReportsFromCloudKit,
+  fetchRewardsFromCloudKit,
   hashPassword,
   loadCloudKitConfig,
+  loadPartnersFromStorage,
   loadPersistedState,
+  loadPortalSession,
+  loadRedemptionsFromStorage,
+  loadRewardsFromStorage,
   saveAppearanceToStorage,
   saveCloudKitConfig,
+  saveCommunityReportsToStorage,
   saveLanguageToStorage,
   saveNotificationsToStorage,
+  savePartnersToStorage,
+  savePortalSession,
   saveProfileToStorage,
+  saveRedemptionsToStorage,
   saveReportsToStorage,
+  saveRewardsToStorage,
   signOutBlobStorage,
+  syncPartnerToCloudKit,
   syncProfileToCloudKit,
+  syncRedemptionToCloudKit,
   syncReportToCloudKit,
+  syncRewardToCloudKit,
   testCloudKitConnection,
 } from './services/cloudkit';
 import { Onboarding } from './components/Onboarding';
 import { ScanView } from './components/ScanView';
 import { MapView } from './components/MapView';
+import { RewardsView } from './components/RewardsView';
 import { ProfileView } from './components/ProfileView';
 import { CameraModal } from './components/CameraModal';
 import { ResultSheetModal } from './components/ResultSheetModal';
 import { AppDialog } from './components/AppDialog';
 import {
-  CloudKitAndDetailSheets,
+  DetailSheets,
   type ActiveSheet,
-} from './components/CloudKitAndDetailSheets';
-import {
-  FilledMapIcon,
-  FilledPersonIcon,
-  ViewfinderIcon,
-} from './components/BlobIcons';
+} from './components/DetailSheets';
+import { PortalAuthView } from './components/PortalAuthView';
+import { PartnerDashboard } from './components/PartnerDashboard';
+import { AdminDashboard } from './components/AdminDashboard';
+
+const VALID_TABS: ReadonlySet<Tab> = new Set(['scan', 'map', 'rewards', 'profile']);
+
+function getInitialTab(): Tab {
+  if (typeof window === 'undefined') return 'scan';
+  const raw = window.location.hash.replace(/^#/, '') as Tab;
+  return VALID_TABS.has(raw) ? raw : 'scan';
+}
+
+function isPortalPath(pathname: string): boolean {
+  return pathname === '/portal' || pathname.startsWith('/portal/') || pathname === '/login';
+}
 
 function getCurrentLocation(language: Language): Promise<{ lat: number; lng: number; text: string }> {
   return new Promise((resolve) => {
@@ -107,7 +141,7 @@ export default function App() {
   );
   const [language, setLanguage] = useState<Language>(initial.language);
   const [reports, setReports] = useState<Report[]>(initial.reports);
-  const [communityReports, setCommunityReports] = useState<Report[]>(COMMUNITY_DEMO_REPORTS);
+  const [communityReports, setCommunityReports] = useState<Report[]>(initial.communityReports);
   const [appearance, setAppearance] = useState<Appearance>(initial.appearance);
   const [notifications, setNotifications] = useState<NotificationSettings>(
     initial.notifications
@@ -119,13 +153,26 @@ export default function App() {
     loadCloudKitConfig().enabled ? 'synced' : 'local'
   );
 
+  // Rewards, Partners & Desktop Portal state
+  const [partners, setPartners] = useState<PartnerAccount[]>(() => loadPartnersFromStorage());
+  const [rewards, setRewards] = useState<Reward[]>(() => loadRewardsFromStorage());
+  const [redemptions, setRedemptions] = useState<RewardRedemption[]>(() =>
+    loadRedemptionsFromStorage()
+  );
+  const [portalSession, setPortalSession] = useState<PortalSession | null>(() =>
+    loadPortalSession()
+  );
+  const [portalActive, setPortalActive] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? isPortalPath(window.location.pathname) : false
+  );
+
   const [systemDark, setSystemDark] = useState<boolean>(() =>
     typeof window !== 'undefined' && window.matchMedia
       ? window.matchMedia('(prefers-color-scheme: dark)').matches
       : false
   );
 
-  const [tab, setTab] = useState<Tab>('scan');
+  const [tab, setTab] = useState<Tab>(() => getInitialTab());
   const [mapFilter, setMapFilter] = useState<MapFilter>('mine');
   const [focusReportId, setFocusReportId] = useState<string | null>(null);
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -144,11 +191,39 @@ export default function App() {
     return () => media.removeEventListener('change', onChange);
   }, []);
 
+  useEffect(() => {
+    const onPopState = () => {
+      setPortalActive(isPortalPath(window.location.pathname));
+    };
+    const onHashChange = () => {
+      const next = window.location.hash.replace(/^#/, '') as Tab;
+      if (VALID_TABS.has(next)) {
+        setFocusReportId(null);
+        setTab(next);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    window.addEventListener('hashchange', onHashChange);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      window.removeEventListener('hashchange', onHashChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (portalActive || !onboarded || typeof window === 'undefined') return;
+    const targetHash = `#${tab}`;
+    if (window.location.hash !== targetHash) {
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${targetHash}`);
+    }
+  }, [tab, portalActive, onboarded]);
+
   const isDark =
     appearance === 'dark' || (appearance === 'automatic' && systemDark);
 
   useEffect(() => {
     const root = document.documentElement;
+    root.setAttribute('data-theme', isDark ? 'dark' : 'light');
     if (isDark) {
       root.classList.add('dark');
     } else {
@@ -156,16 +231,24 @@ export default function App() {
     }
   }, [isDark]);
 
-  // Sync community reports from CloudKit if enabled
+  // Sync community reports & partner rewards from Apple CloudKit JS when configured
   useEffect(() => {
     if (!cloudKitConfig.enabled) return;
     let cancelled = false;
     setSyncState('connecting');
-    fetchCommunityReportsFromCloudKit(cloudKitConfig)
-      .then((fetched) => {
+    Promise.all([
+      fetchCommunityReportsFromCloudKit(cloudKitConfig),
+      fetchRewardsFromCloudKit(cloudKitConfig),
+    ])
+      .then(([fetchedReports, fetchedRewards]) => {
         if (cancelled) return;
-        if (fetched.length > 0) {
-          setCommunityReports(fetched);
+        if (fetchedReports.length > 0) {
+          setCommunityReports(fetchedReports);
+          saveCommunityReportsToStorage(fetchedReports);
+        }
+        if (fetchedRewards.length > 0) {
+          setRewards(fetchedRewards);
+          saveRewardsToStorage(fetchedRewards);
         }
         setSyncState('synced');
       })
@@ -176,6 +259,16 @@ export default function App() {
       cancelled = true;
     };
   }, [cloudKitConfig]);
+
+  const navigatePortal = (open: boolean) => {
+    setPortalActive(open);
+    if (typeof window !== 'undefined') {
+      const target = open ? '/portal' : '/';
+      if (window.location.pathname !== target) {
+        window.history.pushState({}, '', target);
+      }
+    }
+  };
 
   const t = copy[language];
 
@@ -206,6 +299,32 @@ export default function App() {
       actions: [{ label: 'OK', variant: 'primary' }],
     });
   };
+
+  const activeUsername = username || DEMO_PROFILE_DEFAULTS.username;
+  const earnedPoints = reports.length * 10;
+  const userRedemptions = useMemo(
+    () => redemptions.filter((r) => r.username === activeUsername),
+    [redemptions, activeUsername]
+  );
+  const spentPoints = useMemo(
+    () => userRedemptions.reduce((sum, r) => sum + r.pointsCost, 0),
+    [userRedemptions]
+  );
+  const availablePoints = Math.max(0, earnedPoints - spentPoints);
+
+  const visibleUserRewards = useMemo(() => {
+    const suspendedIds = new Set(
+      partners.filter((p) => p.status === 'suspended').map((p) => p.id)
+    );
+    return rewards.filter((r) => !suspendedIds.has(r.partnerId));
+  }, [rewards, partners]);
+
+  const allAdminReports = useMemo(() => {
+    const byId = new Map<string, Report>();
+    for (const r of communityReports) byId.set(r.id, r);
+    for (const r of reports) byId.set(r.id, r);
+    return Array.from(byId.values()).sort((a, b) => b.timestamp - a.timestamp);
+  }, [reports, communityReports]);
 
   const finishOnboarding = async (rawPassword: string, includeDemoData: boolean) => {
     const cleanName = name.trim() || DEMO_PROFILE_DEFAULTS.firstName;
@@ -275,6 +394,7 @@ export default function App() {
       lat: loc.lat,
       lng: loc.lng,
       category: payload.category,
+      status: 'reported',
       photoDataUrl: payload.photoDataUrl,
       ownerUsername: username || 'blob',
     };
@@ -310,6 +430,254 @@ export default function App() {
     const updated = reports.filter((r) => r.id !== id);
     setReports(updated);
     saveReportsToStorage(updated);
+  };
+
+  const handleRedeemReward = async (reward: Reward): Promise<RewardRedemption> => {
+    if (availablePoints < reward.pointsCost) {
+      throw new Error('Insufficient points');
+    }
+
+    const now = Date.now();
+    const code = `BLOB-${Math.random().toString(36).slice(2, 6).toUpperCase()}-${String(now).slice(-2)}`;
+    const voucher: RewardRedemption = {
+      id: `red-${now}`,
+      rewardId: reward.id,
+      rewardTitle: reward.title,
+      partnerId: reward.partnerId,
+      partnerName: reward.partnerName,
+      username: activeUsername,
+      pointsCost: reward.pointsCost,
+      code,
+      redeemedAt: now,
+    };
+
+    const nextRedemptions = [voucher, ...redemptions];
+    setRedemptions(nextRedemptions);
+    saveRedemptionsToStorage(nextRedemptions);
+
+    const updatedReward: Reward = {
+      ...reward,
+      redemptionCount: reward.redemptionCount + 1,
+    };
+    const nextRewards = rewards.map((r) => (r.id === reward.id ? updatedReward : r));
+    setRewards(nextRewards);
+    saveRewardsToStorage(nextRewards);
+
+    if (cloudKitConfig.enabled) {
+      setSyncState('connecting');
+      try {
+        const recName = await syncRedemptionToCloudKit(cloudKitConfig, voucher);
+        if (recName) {
+          const withRec = nextRedemptions.map((item) =>
+            item.id === voucher.id ? { ...item, cloudKitRecordName: recName } : item
+          );
+          setRedemptions(withRec);
+          saveRedemptionsToStorage(withRec);
+        }
+        await syncRewardToCloudKit(cloudKitConfig, updatedReward);
+        setSyncState('synced');
+      } catch {
+        setSyncState('error');
+      }
+    }
+
+    return voucher;
+  };
+
+  // --- Portal & Role Management Handlers ---
+
+  const handlePortalAuthenticated = (session: PortalSession) => {
+    setPortalSession(session);
+    savePortalSession(session);
+  };
+
+  const handlePortalSignOut = () => {
+    clearPortalSession();
+    setPortalSession(null);
+  };
+
+  const handleRegisterPartner = async (partner: PartnerAccount) => {
+    const next = [partner, ...partners];
+    setPartners(next);
+    savePartnersToStorage(next);
+
+    if (cloudKitConfig.enabled) {
+      setSyncState('connecting');
+      try {
+        const recName = await syncPartnerToCloudKit(cloudKitConfig, partner);
+        if (recName) {
+          const withRec = next.map((p) =>
+            p.id === partner.id ? { ...p, cloudKitRecordName: recName } : p
+          );
+          setPartners(withRec);
+          savePartnersToStorage(withRec);
+        }
+        setSyncState('synced');
+      } catch {
+        setSyncState('error');
+      }
+    }
+  };
+
+  const handleCreateReward = async (
+    input: Omit<Reward, 'id' | 'redemptionCount' | 'createdAt'>
+  ) => {
+    const created: Reward = {
+      ...input,
+      id: `rew-${Date.now()}`,
+      redemptionCount: 0,
+      createdAt: Date.now(),
+    };
+    const next = [created, ...rewards];
+    setRewards(next);
+    saveRewardsToStorage(next);
+
+    if (cloudKitConfig.enabled) {
+      setSyncState('connecting');
+      try {
+        const recName = await syncRewardToCloudKit(cloudKitConfig, created);
+        if (recName) {
+          const withRec = next.map((r) =>
+            r.id === created.id ? { ...r, cloudKitRecordName: recName } : r
+          );
+          setRewards(withRec);
+          saveRewardsToStorage(withRec);
+        }
+        setSyncState('synced');
+      } catch {
+        setSyncState('error');
+      }
+    }
+  };
+
+  const handleUpdateReward = async (updated: Reward) => {
+    const next = rewards.map((r) => (r.id === updated.id ? updated : r));
+    setRewards(next);
+    saveRewardsToStorage(next);
+
+    if (cloudKitConfig.enabled) {
+      setSyncState('connecting');
+      try {
+        await syncRewardToCloudKit(cloudKitConfig, updated);
+        setSyncState('synced');
+      } catch {
+        setSyncState('error');
+      }
+    }
+  };
+
+  const handleDeleteReward = async (rewardId: string) => {
+    const target = rewards.find((r) => r.id === rewardId);
+    const next = rewards.filter((r) => r.id !== rewardId);
+    setRewards(next);
+    saveRewardsToStorage(next);
+
+    if (cloudKitConfig.enabled && target?.cloudKitRecordName) {
+      setSyncState('connecting');
+      try {
+        await deleteRewardFromCloudKit(cloudKitConfig, target.cloudKitRecordName);
+        setSyncState('synced');
+      } catch {
+        setSyncState('error');
+      }
+    }
+  };
+
+  const handleUpdateReportStatus = async (reportId: string, status: ReportStatus) => {
+    const now = Date.now();
+    const applyUpdate = (list: Report[]) =>
+      list.map((r) =>
+        r.id === reportId
+          ? {
+              ...r,
+              status,
+              cleanedAt: status === 'cleaned' ? now : undefined,
+              cleanedBy: status === 'cleaned' ? portalSession?.email : undefined,
+            }
+          : r
+      );
+
+    let updatedTarget: Report | undefined;
+    if (reports.some((r) => r.id === reportId)) {
+      const nextReports = applyUpdate(reports);
+      setReports(nextReports);
+      saveReportsToStorage(nextReports);
+      updatedTarget = nextReports.find((r) => r.id === reportId);
+    }
+    if (communityReports.some((r) => r.id === reportId)) {
+      const nextCommunity = applyUpdate(communityReports);
+      setCommunityReports(nextCommunity);
+      saveCommunityReportsToStorage(nextCommunity);
+      updatedTarget = nextCommunity.find((r) => r.id === reportId) || updatedTarget;
+    }
+
+    if (cloudKitConfig.enabled && updatedTarget) {
+      setSyncState('connecting');
+      try {
+        await syncReportToCloudKit(cloudKitConfig, updatedTarget);
+        setSyncState('synced');
+      } catch {
+        setSyncState('error');
+      }
+    }
+  };
+
+  const handleDeleteReportAdmin = async (reportId: string) => {
+    const target =
+      reports.find((r) => r.id === reportId) ||
+      communityReports.find((r) => r.id === reportId);
+
+    if (reports.some((r) => r.id === reportId)) {
+      const nextReports = reports.filter((r) => r.id !== reportId);
+      setReports(nextReports);
+      saveReportsToStorage(nextReports);
+    }
+    if (communityReports.some((r) => r.id === reportId)) {
+      const nextCommunity = communityReports.filter((r) => r.id !== reportId);
+      setCommunityReports(nextCommunity);
+      saveCommunityReportsToStorage(nextCommunity);
+    }
+
+    if (cloudKitConfig.enabled && target?.cloudKitRecordName) {
+      setSyncState('connecting');
+      try {
+        await deleteReportFromCloudKit(cloudKitConfig, target.cloudKitRecordName);
+        setSyncState('synced');
+      } catch {
+        setSyncState('error');
+      }
+    }
+  };
+
+  const handleUpdatePartnerStatus = async (partnerId: string, status: PartnerStatus) => {
+    const next = partners.map((p) => (p.id === partnerId ? { ...p, status } : p));
+    setPartners(next);
+    savePartnersToStorage(next);
+
+    const updated = next.find((p) => p.id === partnerId);
+    if (cloudKitConfig.enabled && updated) {
+      setSyncState('connecting');
+      try {
+        await syncPartnerToCloudKit(cloudKitConfig, updated);
+        setSyncState('synced');
+      } catch {
+        setSyncState('error');
+      }
+    }
+  };
+
+  const handleDeletePartner = async (partnerId: string) => {
+    const nextPartners = partners.filter((p) => p.id !== partnerId);
+    setPartners(nextPartners);
+    savePartnersToStorage(nextPartners);
+
+    const nextRewards = rewards.filter((r) => r.partnerId !== partnerId);
+    setRewards(nextRewards);
+    saveRewardsToStorage(nextRewards);
+  };
+
+  const handleToggleRewardActive = async (reward: Reward) => {
+    await handleUpdateReward({ ...reward, active: !reward.active });
   };
 
   const handleSaveCloudKit = async (cfg: CloudKitConfig) => {
@@ -353,8 +721,17 @@ export default function App() {
       for (const rep of reports.slice(0, 10)) {
         await syncReportToCloudKit(cloudKitConfig, rep);
       }
+      for (const partner of partners.slice(0, 10)) {
+        await syncPartnerToCloudKit(cloudKitConfig, partner);
+      }
+      for (const reward of rewards.slice(0, 20)) {
+        await syncRewardToCloudKit(cloudKitConfig, reward);
+      }
       const community = await fetchCommunityReportsFromCloudKit(cloudKitConfig);
-      if (community.length > 0) setCommunityReports(community);
+      if (community.length > 0) {
+        setCommunityReports(community);
+        saveCommunityReportsToStorage(community);
+      }
       setSyncState('synced');
       showAlert('Blob', t.cloudkitConnected);
     } catch (err) {
@@ -363,7 +740,66 @@ export default function App() {
     }
   };
 
-  const activeTabIndex = tab === 'scan' ? 0 : tab === 'map' ? 1 : 2;
+  if (portalActive) {
+    return (
+      <>
+        {!portalSession ? (
+          <PortalAuthView
+            language={language}
+            colors={colors}
+            isDark={isDark}
+            partners={partners}
+            onBackToApp={() => navigatePortal(false)}
+            onAuthenticated={handlePortalAuthenticated}
+            onRegisterPartner={handleRegisterPartner}
+          />
+        ) : portalSession.role === 'partner' ? (
+          <PartnerDashboard
+            session={portalSession}
+            partner={partners.find((p) => p.id === portalSession.partnerId)}
+            language={language}
+            colors={colors}
+            isDark={isDark}
+            rewards={rewards.filter((r) => r.partnerId === portalSession.partnerId)}
+            redemptions={redemptions.filter((r) => r.partnerId === portalSession.partnerId)}
+            onCreateReward={handleCreateReward}
+            onUpdateReward={handleUpdateReward}
+            onDeleteReward={handleDeleteReward}
+            onSignOut={handlePortalSignOut}
+            onBackToApp={() => navigatePortal(false)}
+          />
+        ) : (
+          <AdminDashboard
+            session={portalSession}
+            language={language}
+            colors={colors}
+            isDark={isDark}
+            allReports={allAdminReports}
+            partners={partners}
+            rewards={rewards}
+            cloudKitConfig={cloudKitConfig}
+            syncState={syncState}
+            onUpdateReportStatus={handleUpdateReportStatus}
+            onDeleteReportAdmin={handleDeleteReportAdmin}
+            onUpdatePartnerStatus={handleUpdatePartnerStatus}
+            onDeletePartner={handleDeletePartner}
+            onToggleRewardActive={handleToggleRewardActive}
+            onSaveCloudKit={handleSaveCloudKit}
+            onSyncNow={handleSyncNow}
+            onSignOut={handlePortalSignOut}
+            onBackToApp={() => navigatePortal(false)}
+          />
+        )}
+
+        <AppDialog
+          dialog={dialog}
+          onClose={() => setDialog(null)}
+          colors={colors}
+          isDark={isDark}
+        />
+      </>
+    );
+  }
 
   return (
     <div
@@ -372,6 +808,19 @@ export default function App() {
         backgroundColor: isDark ? '#050505' : '#E5E5EA',
       }}
     >
+      {/* Discrete Desktop-Only Entry Point to Partner & Admin Portal */}
+      <div className="fixed top-4 right-5 z-[1100] hidden md:flex">
+        <Button
+          variant="glass"
+          size="md"
+          icon={<Building2 size={16} />}
+          onClick={() => navigatePortal(true)}
+          aria-label={t.portalTrigger}
+        >
+          {t.portalTrigger}
+        </Button>
+      </div>
+
       <div
         className="relative flex h-full w-full max-w-[440px] flex-col overflow-hidden sm:shadow-[0_24px_60px_rgba(0,0,0,0.18)]"
         style={{ backgroundColor: colors.bg }}
@@ -391,7 +840,6 @@ export default function App() {
               finish={finishOnboarding}
               colors={colors}
               isDark={isDark}
-              onOpenCloudKitSetup={() => setActiveSheet('cloudkit')}
             />
           </div>
         ) : (
@@ -403,6 +851,7 @@ export default function App() {
                   username={username}
                   language={language}
                   reports={reports}
+                  availablePoints={availablePoints}
                   colors={colors}
                   isDark={isDark}
                   onOpenCamera={() => setCameraOpen(true)}
@@ -426,6 +875,20 @@ export default function App() {
                 />
               )}
 
+              {tab === 'rewards' && (
+                <RewardsView
+                  language={language}
+                  colors={colors}
+                  isDark={isDark}
+                  availablePoints={availablePoints}
+                  earnedPoints={earnedPoints}
+                  spentPoints={spentPoints}
+                  rewards={visibleUserRewards}
+                  redemptions={userRedemptions}
+                  onRedeem={handleRedeemReward}
+                />
+              )}
+
               {tab === 'profile' && (
                 <ProfileView
                   name={name}
@@ -437,37 +900,9 @@ export default function App() {
                   colors={colors}
                   isDark={isDark}
                   onUpdateAvatar={handleUpdateAvatar}
-                  onChooseAppearance={() => {
-                    setDialog({
-                      title: t.appearanceOptions,
-                      actions: [
-                        {
-                          label: t.automatic,
-                          onPress: () => {
-                            setAppearance('automatic');
-                            saveAppearanceToStorage('automatic');
-                          },
-                        },
-                        {
-                          label: t.light,
-                          onPress: () => {
-                            setAppearance('light');
-                            saveAppearanceToStorage('light');
-                          },
-                        },
-                        {
-                          label: t.dark,
-                          onPress: () => {
-                            setAppearance('dark');
-                            saveAppearanceToStorage('dark');
-                          },
-                        },
-                        { label: t.cancel, variant: 'cancel' },
-                      ],
-                    });
-                  }}
+                  onChooseAppearance={() => setActiveSheet('appearance')}
                   onOpenNotifications={() => setActiveSheet('notifications')}
-                  onOpenPrivacy={() => setActiveSheet('cloudkit')}
+                  onOpenPrivacy={() => setActiveSheet('privacy')}
                   onOpenHelp={() => setActiveSheet('help')}
                   onSignOut={() => {
                     setDialog({
@@ -491,68 +926,95 @@ export default function App() {
               )}
             </main>
 
-            {/* Floating Liquid Glass Capsule Tab Bar (Exact match to iOS Screenshots 1, 2, 4) */}
-            <nav
-              aria-label="Primary"
-              className="pointer-events-none absolute right-0 bottom-[18px] left-0 z-[1000] flex justify-center px-[36px]"
-            >
-              <div
-                className="pointer-events-auto relative flex h-[64px] w-full max-w-[320px] items-center rounded-full p-[5px] shadow-[0_10px_32px_rgba(0,0,0,0.12)] backdrop-blur-2xl"
-                style={{
-                  backgroundColor: colors.nav,
-                  border: isDark
-                    ? '1px solid rgba(255, 255, 255, 0.14)'
-                    : '1px solid rgba(255, 255, 255, 0.92)',
+            {/* Floating Glisse Liquid Glass Tab Bar */}
+            <div className="blob-tabbar-dock">
+              <TabBar
+                aria-label="Primary"
+                className="blob-tab-bar"
+                value={tab}
+                onValueChange={(next) => {
+                  setFocusReportId(null);
+                  setTab(next as Tab);
                 }}
-              >
-                {/* Sliding Spring Active Pill */}
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute top-[5px] bottom-[5px] left-[5px] rounded-full"
-                  style={{
-                    width: 'calc((100% - 10px) / 3)',
-                    backgroundColor: isDark
-                      ? 'rgba(255, 255, 255, 0.12)'
-                      : 'rgba(120, 120, 128, 0.13)',
-                    transform: `translateX(${activeTabIndex * 100}%)`,
-                    transition: 'transform 320ms cubic-bezier(0.34, 1.4, 0.64, 1)',
-                  }}
-                />
-
-                {(
-                  [
-                    ['scan', ViewfinderIcon, t.scan],
-                    ['map', FilledMapIcon, t.map],
-                    ['profile', FilledPersonIcon, t.profileTab],
-                  ] as const
-                ).map(([key, Icon, label]) => {
-                  const selected = tab === key;
-                  const fgColor = selected ? GREEN : colors.text;
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      role="tab"
-                      aria-selected={selected}
-                      aria-label={label}
-                      onClick={() => {
-                        setFocusReportId(null);
-                        setTab(key);
-                      }}
-                      className="relative z-10 flex h-full flex-1 flex-col items-center justify-center gap-[2px] rounded-full transition-transform active:scale-95"
-                    >
-                      <Icon size={21} color={fgColor} />
-                      <span
-                        className="text-[11px] leading-none font-semibold tracking-[-0.1px]"
-                        style={{ color: fgColor }}
+                items={[
+                  {
+                    value: 'scan',
+                    label: t.scan,
+                    icon: (
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth={2}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
                       >
-                        {label}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </nav>
+                        <path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2" />
+                        <circle cx="12" cy="12" r="2.5" />
+                      </svg>
+                    ),
+                  },
+                  {
+                    value: 'map',
+                    label: t.map,
+                    icon: (
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth={2}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3V6z" />
+                        <path d="M9 3v15" />
+                        <path d="M15 6v15" />
+                      </svg>
+                    ),
+                  },
+                  {
+                    value: 'rewards',
+                    label: t.rewardsTab,
+                    icon: (
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth={2}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <rect x="3" y="8" width="18" height="4" rx="1" />
+                        <path d="M12 8v13" />
+                        <path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7" />
+                        <path d="M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5" />
+                      </svg>
+                    ),
+                  },
+                  {
+                    value: 'profile',
+                    label: t.profileTab,
+                    icon: (
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth={2}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <circle cx="12" cy="8" r="4" />
+                        <path d="M5 20a7 7 0 0 1 14 0" />
+                      </svg>
+                    ),
+                  },
+                ]}
+              />
+            </div>
 
             <CameraModal
               open={cameraOpen}
@@ -575,7 +1037,7 @@ export default function App() {
           </>
         )}
 
-        <CloudKitAndDetailSheets
+        <DetailSheets
           sheet={activeSheet}
           onClose={() => setActiveSheet(null)}
           language={language}
@@ -584,18 +1046,20 @@ export default function App() {
             setLanguage(next);
             saveLanguageToStorage(next);
           }}
+          appearance={appearance}
+          onSelectAppearance={(next) => {
+            setAppearance(next);
+            saveAppearanceToStorage(next);
+          }}
           colors={colors}
           isDark={isDark}
           reports={reports}
+          availablePoints={availablePoints}
           notifications={notifications}
           onUpdateNotifications={(next) => {
             setNotifications(next);
             saveNotificationsToStorage(next);
           }}
-          cloudKitConfig={cloudKitConfig}
-          syncState={syncState}
-          onSaveCloudKit={handleSaveCloudKit}
-          onSyncNow={handleSyncNow}
           onDeleteReport={handleDeleteReport}
           onViewReportOnMap={(id) => {
             setMapFilter('mine');

@@ -1,7 +1,16 @@
 @import "tailwindcss";
 @import "maplibre-gl/dist/maplibre-gl.css";
-@import "leaflet/dist/leaflet.css";
 @custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --lg-fill: #28cd41;
+  --lg-on: #28cd41;
+}
+
+[data-theme="dark"] {
+  --lg-fill: #28cd41;
+  --lg-on: #30d158;
+}
 
 @layer base {
   * {
@@ -26,21 +35,183 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* MapLibre & Leaflet Apple-Maps-like Polish */
+/* Dedicated bottom dock wrapper for Glisse TabBar */
+.blob-tabbar-dock {
+  position: fixed;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  z-index: 1050;
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  max-width: 440px;
+  padding: 8px 14px calc(12px + env(safe-area-inset-bottom, 0px));
+  pointer-events: none;
+}
+
+.blob-tabbar-dock > .blob-tab-bar {
+  pointer-events: auto;
+  max-width: 100%;
+}
+
+/* Glisse TabBar tailored for Blob's 4-tab mobile navigation */
+.blob-tab-bar.lg-tab-bar[data-icons] {
+  --lg-tab-width: clamp(70px, calc((100vw - 36px) / 4), 90px);
+  --lg-tab-height: 54px;
+  --lg-tab-inset: 4px;
+  --lg-foreground: #18181b;
+  --lg-fill: #047835;
+  --lg-tab-selected: #047835;
+  --lg-tab-selection: rgba(4, 120, 53, 0.13);
+  --lg-tab-well: transparent;
+}
+
+.blob-tab-bar.lg-tab-bar > .lg-tab-bar-glass {
+  --lg-glass: rgba(248, 248, 251, 0.9);
+  --lg-blur: 22px;
+  --lg-saturate: 1.8;
+  box-shadow:
+    0 8px 28px rgba(0, 0, 0, 0.14),
+    inset 0 0 0 0.5px rgba(0, 0, 0, 0.12);
+}
+
+:is([data-theme="dark"], .dark) .blob-tab-bar.lg-tab-bar[data-icons] {
+  --lg-foreground: #f4f4f5;
+  --lg-fill: #34e05a;
+  --lg-tab-selected: #34e05a;
+  --lg-tab-selection: transparent;
+  --lg-tab-well: rgba(52, 224, 90, 0.18);
+}
+
+:is([data-theme="dark"], .dark) .blob-tab-bar.lg-tab-bar > .lg-tab-bar-glass {
+  --lg-glass: rgba(22, 23, 24, 0.88);
+  --lg-blur: 22px;
+  --lg-saturate: 1.7;
+  box-shadow:
+    0 10px 30px rgba(0, 0, 0, 0.45),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.16);
+}
+
+.blob-tab-bar .lg-tab-icon > svg {
+  width: 21px;
+  height: 21px;
+}
+
+.blob-tab-bar[data-icons] :is(.lg-tab, .lg-tab-copy) {
+  gap: 3px;
+  padding-inline: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+@media (max-width: 359px) {
+  .blob-tab-bar[data-icons] :is(.lg-tab, .lg-tab-copy) {
+    font-size: 10px;
+  }
+}
+
+.blob-tab-bar .lg-tab-label {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Scrollable container bottom clearance above fixed TabBar */
+.blob-scroll-pad {
+  padding-bottom: calc(116px + env(safe-area-inset-bottom, 0px));
+}
+
+/* Recompense filter switcher: single-line labels and balanced equal-width segments */
+.blob-rewards-segmented.lg-segmented {
+  width: 100%;
+  --lg-tab-width: calc((min(100vw, 440px) - 40px) / 2);
+  --lg-tab-height: 40px;
+}
+
+.blob-rewards-segmented.lg-segmented :is(.lg-tab, .lg-tab-copy) {
+  white-space: nowrap;
+  padding-inline: 10px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.blob-rewards-segmented.lg-segmented :is(.lg-tab, .lg-tab-copy)[data-selected] {
+  font-weight: 600;
+}
+
+.blob-rewards-segmented.lg-segmented .lg-tab-text {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is([data-theme="dark"], .dark) .blob-rewards-segmented.lg-segmented {
+  --lg-segment-track: rgba(255, 255, 255, 0.08);
+  --lg-segment-thumb: rgba(255, 255, 255, 0.22);
+}
+
+/* Hartă top switcher: high-contrast frosted glass over bright light & dark map tiles */
+.blob-map-segmented.lg-segmented {
+  --lg-tab-width: clamp(106px, 30vw, 124px);
+  --lg-tab-height: 40px;
+  --lg-segment-track: rgba(118, 118, 128, 0.14);
+  --lg-segment-thumb: #ffffff;
+  --lg-segment-label: #111827;
+}
+
+.blob-map-segmented.lg-segmented > .lg-tab-bar-glass {
+  --lg-glass: rgba(246, 246, 249, 0.92);
+  --lg-blur: 20px;
+  --lg-saturate: 1.8;
+  box-shadow:
+    0 4px 16px rgba(0, 0, 0, 0.14),
+    inset 0 0 0 0.5px rgba(0, 0, 0, 0.12);
+}
+
+:is([data-theme="dark"], .dark) .blob-map-segmented.lg-segmented {
+  --lg-segment-track: rgba(255, 255, 255, 0.08);
+  --lg-segment-thumb: rgba(99, 99, 102, 0.8);
+  --lg-segment-label: #ffffff;
+}
+
+:is([data-theme="dark"], .dark) .blob-map-segmented.lg-segmented > .lg-tab-bar-glass {
+  --lg-glass: rgba(24, 24, 27, 0.9);
+  --lg-blur: 20px;
+  --lg-saturate: 1.7;
+  box-shadow:
+    0 4px 18px rgba(0, 0, 0, 0.44),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.16);
+}
+
+.blob-map-segmented.lg-segmented :is(.lg-tab, .lg-tab-copy) {
+  white-space: nowrap;
+  padding-inline: 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* MapLibre & Apple Map Polish */
 .maplibregl-map,
-.leaflet-container {
+.blob-apple-map {
   background: #f0efe9;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Plus Jakarta Sans", system-ui, sans-serif;
 }
 
 .dark .maplibregl-map,
-.dark .leaflet-container {
+.dark .blob-apple-map {
   background: #1a1d1b;
 }
 
-.maplibregl-ctrl-bottom-left,
-.maplibregl-ctrl-bottom-right {
-  bottom: 92px !important;
+.blob-mobile-map .maplibregl-ctrl-bottom-left,
+.blob-mobile-map .maplibregl-ctrl-bottom-right,
+.blob-mobile-map .mk-legal-controls {
+  bottom: calc(92px + env(safe-area-inset-bottom, 0px)) !important;
 }
 
 .maplibregl-ctrl-bottom-left {
@@ -60,31 +231,8 @@
   color: #a1a1a6 !important;
 }
 
-.maplibregl-ctrl-attrib a,
-.leaflet-control-attribution a {
+.maplibregl-ctrl-attrib a {
   color: inherit !important;
-}
-
-.leaflet-control-attribution {
-  font: 10px -apple-system, BlinkMacSystemFont, "Plus Jakarta Sans", sans-serif !important;
-  background: rgba(255, 255, 255, 0.72) !important;
-  backdrop-filter: blur(8px);
-  border-radius: 6px 0 0 0;
-  padding: 2px 6px !important;
-  color: #555 !important;
-}
-
-.dark .leaflet-control-attribution {
-  background: rgba(28, 28, 30, 0.78) !important;
-  color: #a1a1a6 !important;
-}
-
-.leaflet-bottom {
-  bottom: 92px !important;
-}
-
-.leaflet-left {
-  left: 8px !important;
 }
 
 /* Native-style iOS spring animations */
@@ -144,7 +292,7 @@
 }
 
 .tab-enter {
-  animation: blobScreenIn 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: blobScreenIn 240ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .sheet-enter {
@@ -161,6 +309,15 @@
 
 .shake-error {
   animation: shakeX 360ms ease-in-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tab-enter,
+  .sheet-enter,
+  .dialog-enter,
+  .scan-beam {
+    animation: none !important;
+  }
 }
 
 /* Custom iOS Dot Marker */
@@ -184,6 +341,11 @@
   background: #28CD41;
   border: 3px solid #ffffff;
   box-shadow: 0 0 0 6px rgba(40, 205, 65, 0.22), 0 3px 10px rgba(0, 0, 0, 0.25);
+}
+
+.blob-ios-user-dot {
+  background: #007AFF;
+  box-shadow: 0 0 0 6px rgba(0, 122, 255, 0.22), 0 3px 10px rgba(0, 0, 0, 0.25);
 }
 
 /* Hide scrollbars while keeping smooth native scroll */

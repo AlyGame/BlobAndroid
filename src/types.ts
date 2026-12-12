@@ -1,4 +1,5 @@
 export type WasteCategory = 'clean' | 'recyclable' | 'organic' | 'mixed';
+export type ReportStatus = 'reported' | 'cleaned' | 'archived';
 
 export type Report = {
   id: string;
@@ -13,10 +14,13 @@ export type Report = {
   photoDataUrl?: string;
   ownerUsername?: string;
   isCommunity?: boolean;
+  status?: ReportStatus;
+  cleanedAt?: number;
+  cleanedBy?: string;
   cloudKitRecordName?: string;
 };
 
-export type Tab = 'scan' | 'map' | 'profile';
+export type Tab = 'scan' | 'map' | 'rewards' | 'profile';
 export type Language = 'ro' | 'en';
 export type Appearance = 'automatic' | 'light' | 'dark';
 export type MapFilter = 'mine' | 'community';
@@ -66,4 +70,56 @@ export type UserProfile = {
   avatarDataUrl?: string;
   language: Language;
   createdAt: number;
+};
+
+export type PartnerCategory = 'cafe' | 'mobility' | 'retail' | 'wellness' | 'services';
+export type PartnerStatus = 'active' | 'pending' | 'suspended';
+
+export type PartnerAccount = {
+  id: string;
+  businessName: string;
+  email: string;
+  passwordHash: string;
+  category: PartnerCategory;
+  city: string;
+  status: PartnerStatus;
+  createdAt: number;
+  cloudKitRecordName?: string;
+};
+
+export type RewardCategory = 'food' | 'mobility' | 'shopping' | 'eco';
+
+export type Reward = {
+  id: string;
+  partnerId: string;
+  partnerName: string;
+  title: string;
+  description: string;
+  pointsCost: number;
+  category: RewardCategory;
+  active: boolean;
+  stockLimit?: number;
+  redemptionCount: number;
+  createdAt: number;
+  cloudKitRecordName?: string;
+};
+
+export type RewardRedemption = {
+  id: string;
+  rewardId: string;
+  rewardTitle: string;
+  partnerId: string;
+  partnerName: string;
+  username: string;
+  pointsCost: number;
+  code: string;
+  redeemedAt: number;
+  cloudKitRecordName?: string;
+};
+
+export type PortalSession = {
+  role: 'partner' | 'admin';
+  email: string;
+  name: string;
+  partnerId?: string;
 };

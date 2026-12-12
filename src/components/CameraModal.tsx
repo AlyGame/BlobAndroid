@@ -113,7 +113,7 @@ export function CameraModal({ open, language, onClose, onCaptured }: Props) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col justify-between bg-black text-white">
+    <div className="fixed inset-0 z-[1200] flex flex-col justify-between bg-black text-white">
       {hasCameraStream ? (
         <video
           ref={videoRef}
