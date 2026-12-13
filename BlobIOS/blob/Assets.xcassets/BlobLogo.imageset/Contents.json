@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "blob-squared.png",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

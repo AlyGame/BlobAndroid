@@ -1,0 +1,1370 @@
+import Foundation
+import CloudKit
+import Combine
+import CryptoKit
+import Security
+
+// MARK: - iCloud Account Status
+
+enum ICloudStatus: Equatable {
+    case available
+    case notAvailable          // not signed in OR CloudKit not configured
+    case restricted            // parental controls / MDM
+    case couldNotDetermine     // transient, retry
+    case temporarilyUnavailable
+}
+
+// MARK: - CloudKit Error Surface
+
+enum CloudKitError: LocalizedError {
+    case notAuthenticated
+    case networkUnavailable
+    case notConfigured
+    case serverError(String)
+    case recordNotFound
+
+    var errorDescription: String? {
+        switch self {
+        case .notAuthenticated:
+            return "Conectează-te la iCloud din Setări pentru sincronizare."
+        case .networkUnavailable:
+            return "Nu există conexiune la internet. Datele vor fi sincronizate când conexiunea revine."
+        case .notConfigured:
+            return "Conectează-te la iCloud din Setări pentru a activa sincronizarea."
+        case .serverError(let msg):
+            return "Eroare server CloudKit: \(msg)"
+        case .recordNotFound:
+            return "Datele nu au fost găsite."
+        }
+    }
+}
+
+// MARK: - Username Sanitization (fără spații, caractere mici, caractere permise doar [a-z0-9_.])
+
+public extension String {
+    /// Curăță și formatează username-ul: fără spații (înlocuite cu '_'), litere mici, permise doar [a-z0-9_.]
+    var sanitizedUsername: String {
+        var trimmed = self.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        trimmed = trimmed.replacingOccurrences(of: " ", with: "_")
+        var cleaned = trimmed.filter { char in
+            char.isLetter || char.isNumber || char == "_" || char == "."
+        }
+        while cleaned.contains("__") {
+            cleaned = cleaned.replacingOccurrences(of: "__", with: "_")
+        }
+        return cleaned
+    }
+}
+
+// MARK: - Username Status
+
+public enum UsernameStatus: Equatable, Sendable {
+    case available
+    case ownedByCurrentICloud(displayName: String)
+    case takenByOtherICloud
+    case invalid
+    case reserved
+}
+
+// MARK: - Hardware & Keychain Signed Device Identity
+
+public enum DeviceIdentityManager {
+    private static let keyTag = "com.sebastian.blob.deviceSigningKey"
+    private static let uuidTag = "com.sebastian.blob.deviceUUID"
+
+    public static var deviceUUID: String {
+        if let existing = readKeychain(tag: uuidTag),
+           let str = String(data: existing, encoding: .utf8),
+           !str.isEmpty {
+            return str
+        }
+        let newUUID = UUID().uuidString
+        if let data = newUUID.data(using: .utf8) {
+            saveKeychain(tag: uuidTag, data: data)
+        }
+        return newUUID
+    }
+
+    private static var signingKey: Curve25519.Signing.PrivateKey {
+        if let keyData = readKeychain(tag: keyTag),
+           let key = try? Curve25519.Signing.PrivateKey(rawRepresentation: keyData) {
+            return key
+        }
+        let newKey = Curve25519.Signing.PrivateKey()
+        saveKeychain(tag: keyTag, data: newKey.rawRepresentation)
+        return newKey
+    }
+
+    public static var devicePublicKey: String {
+        signingKey.publicKey.rawRepresentation.base64EncodedString()
+    }
+
+    public static func signPayload(_ payload: String) -> String? {
+        guard let data = payload.data(using: .utf8),
+              let signature = try? signingKey.signature(for: data) else {
+            return nil
+        }
+        return signature.base64EncodedString()
+    }
+
+    private static func saveKeychain(tag: String, data: Data) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrAccount as String: tag,
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        ]
+        SecItemDelete(query as CFDictionary)
+        SecItemAdd(query as CFDictionary, nil)
+    }
+
+    private static func readKeychain(tag: String) -> Data? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrAccount as String: tag,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        guard status == errSecSuccess, let data = item as? Data else { return nil }
+        return data
+    }
+}
+
+// MARK: - CloudKit Feature Flag
+
+/// Setează `true` pentru a activa sincronizarea CloudKit, `false` pentru mod strict local.
+/// Modifică doar această constantă pentru a comuta între cloud și local.
+let useCloudKit: Bool = true
+
+// MARK: - CloudKit Service (safe without entitlement)
+
+/// Central CloudKit gateway with **local-first** behaviour.
+///
+/// - Does **not** call `CKContainer.default()` at init time (avoids EXC_BREAKPOINT
+///   when the iCloud / CloudKit entitlement is missing).
+/// - All public/private operations degrade to local UserDefaults cache when
+///   CloudKit is unavailable or not configured.
+@MainActor
+final class CloudKitService: ObservableObject {
+
+    // MARK: Singleton
+
+    static let shared = CloudKitService()
+
+    // MARK: Published State
+
+    @Published private(set) var iCloudStatus: ICloudStatus = .notAvailable
+    @Published private(set) var isSyncingPublic = false
+    @Published private(set) var isSyncingPrivate = false
+    @Published private(set) var lastError: CloudKitError?
+    @Published private(set) var publicSubscriptionActive = false
+
+    /// Reflectă flag-ul global `useCloudKit` (read-only, setat la compilare)
+    var isCloudKitEnabled: Bool { useCloudKit }
+
+    /// `true` when we never touch CKContainer (no entitlement / capability or feature disabled)
+    @Published private(set) var isLocalOnly = !useCloudKit
+
+    // MARK: Private — lazy CloudKit handles
+
+    private var container: CKContainer?
+    private var publicDB: CKDatabase?
+    private var privateDB: CKDatabase?
+    private var cachedUserRecordID: String?
+
+    /// Local cache keys
+    private enum CacheKey {
+        static let reports = "ck_cached_reports"
+        static let zones   = "ck_cached_zones"
+    }
+
+    private init() {
+        if useCloudKit {
+            enableCloudKitIfPossible()
+        }
+    }
+
+    // MARK: - Enable CloudKit (call only after entitlement is added)
+
+    /// Tries to wire up CKContainer safely. Safe to call repeatedly.
+    /// If the entitlement or iCloud capability is missing, stays in local-only mode without crashing.
+    func enableCloudKitIfPossible() {
+        guard isCloudKitEnabled else {
+            self.isLocalOnly = true
+            return
+        }
+        guard container == nil else {
+            self.isLocalOnly = false
+            return
+        }
+
+        // Folosim un container cu identificator configurat sau fallback protejat
+        let configuredContainer = CKContainer(identifier: "iCloud.com.sebastian.blob")
+        self.container = configuredContainer
+        self.publicDB  = configuredContainer.publicCloudDatabase
+        self.privateDB = configuredContainer.privateCloudDatabase
+        self.isLocalOnly = false
+        print("☁️ CloudKit initialized successfully with container iCloud.com.sebastian.blob.")
+    }
+
+    // MARK: - Account Status
+
+    func checkAccountStatus() async {
+        guard isCloudKitEnabled else {
+            iCloudStatus = .notAvailable
+            isLocalOnly = true
+            lastError = nil
+            return
+        }
+
+        enableCloudKitIfPossible()
+
+        // Local-only path — no CKContainer
+        guard let container, !isLocalOnly else {
+            iCloudStatus = .notAvailable
+            lastError = nil
+            return
+        }
+
+        do {
+            let status = try await container.accountStatus()
+            switch status {
+            case .available:              
+                iCloudStatus = .available
+                await subscribeToPublicReports()
+                let currentUsername = (UserDefaults.standard.string(forKey: "username") ?? "").sanitizedUsername
+                if !currentUsername.isEmpty {
+                    await subscribeToFriendRequests(for: currentUsername)
+                }
+                await seedDevelopmentSchemaIfNeeded()
+            case .noAccount:              iCloudStatus = .notAvailable
+            case .restricted:             iCloudStatus = .restricted
+            case .temporarilyUnavailable: iCloudStatus = .temporarilyUnavailable
+            case .couldNotDetermine:      iCloudStatus = .couldNotDetermine
+            @unknown default:             iCloudStatus = .couldNotDetermine
+            }
+        } catch {
+            print("⚠️ CloudKit checkAccountStatus fallback: \(error.localizedDescription)")
+            iCloudStatus = .notAvailable
+            isLocalOnly = true
+        }
+    }
+
+    // MARK: - Public Database — EnvReport
+
+    /// Fetch reports. Local-only → returns UserDefaults cache (or empty).
+    func fetchPublicReports() async throws -> [EnvReport] {
+        isSyncingPublic = true
+        defer { isSyncingPublic = false }
+
+        guard let publicDB, !isLocalOnly else {
+            return cachedReports()
+        }
+
+        let predicate = NSPredicate(value: true)
+        let query = CKQuery(recordType: "EnvReport", predicate: predicate)
+        query.sortDescriptors = [NSSortDescriptor(key: "timestamp", ascending: false)]
+
+        do {
+            var reports: [EnvReport] = []
+            var cursor: CKQueryOperation.Cursor? = nil
+
+            repeat {
+                let result: (matchResults: [(CKRecord.ID, Result<CKRecord, Error>)], queryCursor: CKQueryOperation.Cursor?)
+                if let c = cursor {
+                    result = try await publicDB.records(continuingMatchFrom: c, resultsLimit: 100)
+                } else {
+                    result = try await publicDB.records(matching: query, resultsLimit: 100)
+                }
+                cursor = result.queryCursor
+                let batch = result.matchResults.compactMap { recordID, res -> EnvReport? in
+                    guard case .success(let record) = res else { return nil }
+                    var report = EnvReport(from: record)
+                    report?.cloudRecordName = recordID.recordName
+                    return report
+                }
+                reports.append(contentsOf: batch)
+            } while cursor != nil
+
+            cacheReports(reports)
+            lastError = nil
+            return reports
+
+        } catch let ckError as CKError {
+            lastError = map(ckError)
+            return cachedReports()
+        }
+    }
+
+    /// Save one report. Local-only → writes to UserDefaults cache only.
+    @discardableResult
+    func savePublicReport(_ report: EnvReport, imageURL: URL? = nil) async throws -> CKRecord? {
+        // Always update local cache
+        var all = cachedReports()
+        all.insert(report, at: 0)
+        cacheReports(all)
+
+        guard let publicDB, !isLocalOnly else {
+            return nil
+        }
+
+        let record = CKRecord(recordType: "EnvReport")
+        record["latitude"]             = report.latitude             as CKRecordValue
+        record["longitude"]            = report.longitude            as CKRecordValue
+        record["pollutionScore"]       = report.pollutionScore       as CKRecordValue
+        record["detectionResult"]      = report.detectionResult      as CKRecordValue
+        record["timestamp"]            = report.timeStamp            as CKRecordValue
+        record["username"]             = report.username             as CKRecordValue
+        record["pointsEarned"]         = report.pointsEarned         as CKRecordValue
+        record["frequencyTitle"]       = report.frequencyTitle       as CKRecordValue
+        record["frequencyDescription"] = report.frequencyDescription as CKRecordValue
+
+        // Salvează poza ca CKAsset în CloudKit dacă există
+        var fileToAttach = imageURL
+        if fileToAttach == nil, let fileName = report.imageFileName {
+            let candidate = DatasetManager.urlForImage(fileName: fileName)
+            if FileManager.default.fileExists(atPath: candidate.path) {
+                fileToAttach = candidate
+            }
+        }
+
+        if let validURL = fileToAttach, FileManager.default.fileExists(atPath: validURL.path) {
+            let asset = CKAsset(fileURL: validURL)
+            record["photo"] = asset
+            print("📸 Foto scanată atașată ca CKAsset pentru CloudKit: \(validURL.lastPathComponent)")
+        }
+
+        do {
+            let saved = try await publicDB.save(record)
+            lastError = nil
+            print("☁️ Raport ecologic și imagine încărcate cu succes în CloudKit (photo: \(record["photo"] != nil))")
+            return saved
+        } catch let ckError as CKError {
+            lastError = map(ckError)
+            print("⚠️ CloudKit savePublicReport error: \(ckError.localizedDescription)")
+            return nil
+        }
+    }
+
+    // MARK: - Delete Public Reports (used by duplicate sanitizer)
+
+    /// Şterge recordurile cu `recordNames` din Public Database.
+    /// Poate şterge DOAR recordurile create de utilizatorul curent (restricție Apple).
+    /// Se apelează în batch-uri de max 400 (limita CKModifyRecordsOperation).
+    func deletePublicReports(recordNames: [String]) async {
+        guard let publicDB, !isLocalOnly, !recordNames.isEmpty else { return }
+        let ids = recordNames.map { CKRecord.ID(recordName: $0) }
+        // Batch-uri de 400
+        for chunk in stride(from: 0, to: ids.count, by: 400) {
+            let batch = Array(ids[chunk ..< min(chunk + 400, ids.count)])
+            do {
+                _ = try await publicDB.modifyRecords(saving: [], deleting: batch)
+                print("☁️ CloudKit: şterse \(batch.count) rapoarte duplicate din Public DB.")
+            } catch {
+                print("⚠️ CloudKit deletePublicReports: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    // MARK: - User Identity & Unique Username (Device & iCloud Signed)
+
+    /// Obține ID-ul unic și neschimbat al contului de iCloud (CloudKit User Record ID).
+    func fetchCurrentICloudUserRecordID() async -> String? {
+        if let cached = cachedUserRecordID { return cached }
+        guard let container, !isLocalOnly else { return nil }
+        do {
+            let recordID = try await container.userRecordID()
+            self.cachedUserRecordID = recordID.recordName
+            return recordID.recordName
+        } catch {
+            print("⚠️ Nu s-a putut obține iCloud userRecordID: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    /// Verifică statusul de proprietate al unui username în raport cu contul curent de iCloud.
+    func checkUsernameStatus(_ username: String) async -> UsernameStatus {
+        let clean = username.sanitizedUsername
+        guard !clean.isEmpty, !username.contains(" "), clean.count >= 3, clean.count <= 20 else {
+            return .invalid
+        }
+
+        let reserved = ["eu", "admin", "blob", "system", "support", "official", "moderator"]
+        if reserved.contains(clean) { return .reserved }
+
+        guard let publicDB, !isLocalOnly, iCloudStatus == .available else {
+            // Mod local-only sau fără conexiune CloudKit activă: acceptă validarea locală
+            return .available
+        }
+
+        let currentICloudID = await fetchCurrentICloudUserRecordID()
+        let recordID = CKRecord.ID(recordName: "user_\(clean)")
+
+        do {
+            let record = try await publicDB.record(for: recordID)
+            let ownerID = record["ownerICloudID"] as? String
+            let displayName = record["displayName"] as? String ?? clean
+
+            // 1. Verificăm dacă recordul aparține utilizatorului curent de iCloud
+            if let currentICloudID, let ownerID, !ownerID.isEmpty, ownerID == currentICloudID {
+                return .ownedByCurrentICloud(displayName: displayName)
+            }
+
+            // 2. Înregistrare veche fără ownerICloudID (creată înainte de această migrare):
+            if ownerID == nil || ownerID?.isEmpty == true {
+                let localUser = UserDefaults.standard.string(forKey: "username")?.sanitizedUsername
+                if localUser == clean {
+                    return .ownedByCurrentICloud(displayName: displayName)
+                }
+                return .takenByOtherICloud
+            }
+
+            // 3. Username deținut de alt cont iCloud: nu poate fi preluat de altcineva
+            return .takenByOtherICloud
+        } catch let error as CKError where error.code == .unknownItem {
+            // Username disponibil
+            return .available
+        } catch {
+            print("⚠️ Nu s-a putut verifica unicitatea în CloudKit: \(error.localizedDescription)")
+            return .available
+        }
+    }
+
+    /// Verifică dacă un username este disponibil pentru utilizatorul curent.
+    func isUsernameAvailable(_ username: String) async -> Bool {
+        let status = await checkUsernameStatus(username)
+        switch status {
+        case .available, .ownedByCurrentICloud:
+            return true
+        case .takenByOtherICloud, .invalid, .reserved:
+            return false
+        }
+    }
+
+    /// Înregistrează și semnează identitatea utilizatorului legată de dispozitiv și contul de iCloud.
+    func registerUserIdentity(
+        username: String,
+        displayName: String,
+        passwordHash: String? = nil,
+        referredBy: String? = nil
+    ) async {
+        let clean = username.sanitizedUsername
+        guard !clean.isEmpty else { return }
+
+        // 1. Salvează local și în cache
+        UserDefaults.standard.set(clean, forKey: "username")
+        UserDefaults.standard.set(displayName, forKey: "firstName")
+        var registered = UserDefaults.standard.stringArray(forKey: "blob_registered_usernames") ?? []
+        if !registered.contains(clean) {
+            registered.append(clean)
+            UserDefaults.standard.set(registered, forKey: "blob_registered_usernames")
+        }
+
+        // 2. Salvează în iCloud Key-Value Store pentru sincronizare instantanee între dispozitivele aceluiași cont
+        NSUbiquitousKeyValueStore.default.set(clean, forKey: "blob_username")
+        NSUbiquitousKeyValueStore.default.set(displayName, forKey: "blob_displayName")
+        NSUbiquitousKeyValueStore.default.synchronize()
+
+        guard let publicDB, !isLocalOnly, iCloudStatus == .available else { return }
+
+        // 3. Semnătură dispozitiv și ID iCloud
+        let currentICloudID = await fetchCurrentICloudUserRecordID()
+        let deviceUUID = DeviceIdentityManager.deviceUUID
+        let devicePublicKey = DeviceIdentityManager.devicePublicKey
+        let signPayload = "\(clean):\(currentICloudID ?? deviceUUID)"
+        let deviceSignature = DeviceIdentityManager.signPayload(signPayload) ?? ""
+
+        // 4. Salvează în Private Database (UserProfile)
+        try? await savePrivateProfile(username: clean, displayName: displayName)
+
+        // 5. Salvează în Public Database (UserIdentity)
+        let recordID = CKRecord.ID(recordName: "user_\(clean)")
+        do {
+            var record: CKRecord
+            if let existing = try? await publicDB.record(for: recordID) {
+                if let ownerID = existing["ownerICloudID"] as? String, !ownerID.isEmpty {
+                    if let currentICloudID, ownerID != currentICloudID {
+                        print("🚫 Tentativă de rescriere a identității deținute de alt cont iCloud!")
+                        return
+                    }
+                }
+                record = existing
+            } else {
+                record = CKRecord(recordType: "UserIdentity", recordID: recordID)
+                record["createdAt"] = Date() as CKRecordValue
+            }
+
+            record["username"] = clean as CKRecordValue
+            record["displayName"] = displayName as CKRecordValue
+            if let currentICloudID {
+                record["ownerICloudID"] = currentICloudID as CKRecordValue
+            }
+            record["deviceUUID"] = deviceUUID as CKRecordValue
+            record["devicePublicKey"] = devicePublicKey as CKRecordValue
+            record["deviceSignature"] = deviceSignature as CKRecordValue
+            record["updatedAt"] = Date() as CKRecordValue
+
+            if let referredBy = referredBy?.sanitizedUsername, !referredBy.isEmpty {
+                record["referredBy"] = referredBy as CKRecordValue
+            }
+
+            _ = try await publicDB.save(record)
+            print("☁️ Identitate @\(clean) semnată cu succes pe dispozitiv & iCloud.")
+        } catch {
+            print("⚠️ Salvare UserIdentity CloudKit opțională: \(error.localizedDescription)")
+        }
+    }
+
+    /// Caută automat un cont existent asociat acestui utilizator de iCloud sau acestui dispozitiv.
+    /// Permite autentificare instantanee la reinstalare fără parole sau formulare suplimentare.
+    func autoDiscoverICloudAccount() async -> (username: String, displayName: String)? {
+        // 1. Încercăm din iCloud Key-Value Store (NSUbiquitousKeyValueStore)
+        NSUbiquitousKeyValueStore.default.synchronize()
+        if let ubiUsername = NSUbiquitousKeyValueStore.default.string(forKey: "blob_username"),
+           !ubiUsername.isEmpty {
+            let ubiDisplayName = NSUbiquitousKeyValueStore.default.string(forKey: "blob_displayName") ?? ubiUsername
+            return (ubiUsername.sanitizedUsername, ubiDisplayName)
+        }
+
+        // 2. Încercăm din Private Database (UserProfile)
+        if let privateProfile = try? await fetchPrivateProfile(),
+           !privateProfile.username.sanitizedUsername.isEmpty {
+            let clean = privateProfile.username.sanitizedUsername
+            return (clean, clean)
+        }
+
+        // 3. Căutare în Public Database după ownerICloudID
+        guard let publicDB, !isLocalOnly, iCloudStatus == .available else { return nil }
+        guard let currentICloudID = await fetchCurrentICloudUserRecordID(), !currentICloudID.isEmpty else { return nil }
+
+        let predicate = NSPredicate(format: "ownerICloudID == %@", currentICloudID)
+        let query = CKQuery(recordType: "UserIdentity", predicate: predicate)
+
+        if let result = try? await publicDB.records(matching: query, resultsLimit: 1),
+           let (_, outcome) = result.matchResults.first,
+           case .success(let record) = outcome,
+           let name = record["username"] as? String {
+            let clean = name.sanitizedUsername
+            let displayName = record["displayName"] as? String ?? clean
+            return (clean, displayName)
+        }
+
+        return nil
+    }
+
+    /// Recuperează contul după reinstalare sau pe un dispozitiv nou.
+    func recoverAccount(username: String, passwordHash: String = "") async -> String? {
+        let clean = username.sanitizedUsername
+        guard !clean.isEmpty else { return nil }
+
+        let status = await checkUsernameStatus(clean)
+        switch status {
+        case .ownedByCurrentICloud(let displayName):
+            return displayName
+        case .available:
+            return clean
+        default:
+            return nil
+        }
+    }
+
+    /// Migrare legacy
+    func backfillPasswordHashIfNeeded(username: String, passwordHash: String) async {
+        // Nu mai este necesar în noua arhitectură pe bază de semnătură de dispozitiv & iCloud
+    }
+
+
+    /// Returnează username-ul canonic numai dacă identitatea există în CloudKit.
+    func findRegisteredUser(username: String) async throws -> String? {
+        let clean = username.sanitizedUsername
+        guard !clean.isEmpty else { return nil }
+        guard let publicDB, !isLocalOnly, iCloudStatus == .available else {
+            throw CloudKitError.notAuthenticated
+        }
+        let query = CKQuery(recordType: "UserIdentity", predicate: NSPredicate(format: "username == %@", clean))
+        let result = try await publicDB.records(matching: query, resultsLimit: 1)
+        guard case .success(let record)? = result.matchResults.first?.1,
+              let canonical = record["username"] as? String else { return nil }
+        return canonical.sanitizedUsername
+    }
+
+    /// Persistă relația la acceptare. Recordurile conțin doar perechea de username-uri curate fără spații.
+    func saveFriendConnection(between first: String, and second: String) async throws {
+        guard let publicDB, !isLocalOnly, iCloudStatus == .available else {
+            throw CloudKitError.notAuthenticated
+        }
+        let pair = [first.sanitizedUsername, second.sanitizedUsername].sorted()
+        guard pair.count == 2, !pair[0].isEmpty, pair[0] != pair[1] else { return }
+        let recordID = CKRecord.ID(recordName: "friend_\(pair[0])_\(pair[1])")
+        if (try? await publicDB.record(for: recordID)) != nil { return }
+        let record = CKRecord(recordType: "FriendConnection", recordID: recordID)
+        record["userA"] = pair[0] as CKRecordValue
+        record["userB"] = pair[1] as CKRecordValue
+        record["createdAt"] = Date() as CKRecordValue
+        do {
+            _ = try await publicDB.save(record)
+        } catch {
+            // Handles simultaneous accepts and retries from the other account.
+            if (try? await publicDB.record(for: recordID)) != nil { return }
+            throw error
+        }
+    }
+
+    func fetchFriendUsernames(for username: String) async -> [String] {
+        guard let publicDB, !isLocalOnly, iCloudStatus == .available else { return [] }
+        let clean = username.sanitizedUsername
+        guard !clean.isEmpty else { return [] }
+        var names = Set<String>()
+        for field in ["userA", "userB"] {
+            let query = CKQuery(recordType: "FriendConnection", predicate: NSPredicate(format: "%K == %@", field, clean))
+            if let result = try? await publicDB.records(matching: query, resultsLimit: 100) {
+                for (_, outcome) in result.matchResults {
+                    guard case .success(let record) = outcome else { continue }
+                    for key in ["userA", "userB"] {
+                        if let name = record[key] as? String, name.sanitizedUsername != clean {
+                            names.insert(name.sanitizedUsername)
+                        }
+                    }
+                }
+            }
+        }
+        return names.sorted()
+    }
+
+    /// Public Database este vizibilă tuturor utilizatorilor aplicației; apelul se face
+    /// numai după activarea explicită a partajării locației de către utilizator.
+    func publishFriendLocation(username: String, coordinate: CLLocationCoordinate2D?) async throws {
+        guard let publicDB, !isLocalOnly, iCloudStatus == .available else {
+            throw CloudKitError.notAuthenticated
+        }
+        let clean = username.sanitizedUsername
+        guard !clean.isEmpty else { return }
+        let recordID = CKRecord.ID(recordName: "user_\(clean)")
+        let record = try await publicDB.record(for: recordID)
+        if let coordinate {
+            record["locationLatitude"] = coordinate.latitude as CKRecordValue
+            record["locationLongitude"] = coordinate.longitude as CKRecordValue
+            record["locationUpdatedAt"] = Date() as CKRecordValue
+            record["sharesLocation"] = 1 as CKRecordValue
+        } else {
+            record["locationLatitude"] = nil
+            record["locationLongitude"] = nil
+            record["locationUpdatedAt"] = nil
+            record["sharesLocation"] = 0 as CKRecordValue
+        }
+        _ = try await publicDB.save(record)
+    }
+
+    func fetchFriendLocations(usernames: [String]) async -> [String: (coordinate: CLLocationCoordinate2D, updatedAt: Date?)] {
+        guard let publicDB, !isLocalOnly, iCloudStatus == .available else { return [:] }
+        var locations: [String: (coordinate: CLLocationCoordinate2D, updatedAt: Date?)] = [:]
+        for username in usernames {
+            let clean = username.sanitizedUsername
+            guard !clean.isEmpty,
+                  let record = try? await publicDB.record(for: CKRecord.ID(recordName: "user_\(clean)")),
+                  (record["sharesLocation"] as? Int ?? 0) == 1,
+                  let lat = record["locationLatitude"] as? Double,
+                  let lon = record["locationLongitude"] as? Double,
+                  CLLocationCoordinate2DIsValid(CLLocationCoordinate2D(latitude: lat, longitude: lon)) else { continue }
+            locations[clean] = (CLLocationCoordinate2D(latitude: lat, longitude: lon), record["locationUpdatedAt"] as? Date)
+        }
+        return locations
+    }
+
+    /// Aplică bonusul de referral în CloudKit dacă e posibil
+    func recordReferralReward(from referredUser: String, to referrerUsername: String) async {
+        guard let publicDB, !isLocalOnly, iCloudStatus == .available else { return }
+        let record = CKRecord(recordType: "ReferralEvent")
+        record["referrer"] = referrerUsername.sanitizedUsername as CKRecordValue
+        record["referredUser"] = referredUser.sanitizedUsername as CKRecordValue
+        record["pointsAwarded"] = 5 as CKRecordValue
+        record["timestamp"] = Date() as CKRecordValue
+        try? await publicDB.save(record)
+    }
+
+    /// Preia lista de utilizatori care s-au înregistrat folosind codul de referral al utilizatorului curent
+    func fetchPendingReferrals(for username: String) async -> [String] {
+        guard let publicDB, !isLocalOnly, iCloudStatus == .available, !username.isEmpty else { return [] }
+        let clean = username.sanitizedUsername
+        let pred = NSPredicate(format: "referrer == %@", clean)
+        let query = CKQuery(recordType: "ReferralEvent", predicate: pred)
+        do {
+            let (results, _) = try await publicDB.records(matching: query)
+            var friends: [String] = []
+            for (_, recordResult) in results {
+                if case .success(let record) = recordResult,
+                   let friend = record["referredUser"] as? String {
+                    friends.append(friend.sanitizedUsername)
+                }
+            }
+            return friends
+        } catch {
+            return []
+        }
+    }
+
+    // MARK: - Public Subscriptions
+
+    func subscribeToPublicReports() async {
+        guard let publicDB, !isLocalOnly else {
+            publicSubscriptionActive = false
+            return
+        }
+
+        let subscriptionID = "all-env-reports"
+
+        do {
+            _ = try await publicDB.subscription(for: CKSubscription.ID(subscriptionID))
+            publicSubscriptionActive = true
+            return
+        } catch { /* not found — register */ }
+
+        let subscription = CKQuerySubscription(
+            recordType: "EnvReport",
+            predicate: NSPredicate(value: true),
+            subscriptionID: subscriptionID,
+            options: [.firesOnRecordCreation]
+        )
+
+        let notificationInfo = CKSubscription.NotificationInfo()
+        notificationInfo.shouldSendContentAvailable = true
+        subscription.notificationInfo = notificationInfo
+
+        do {
+            try await publicDB.save(subscription)
+            publicSubscriptionActive = true
+        } catch {
+            publicSubscriptionActive = false
+        }
+    }
+
+    /// Înregistrează subscripția push în CloudKit pentru cererile de prietenie primite în timp real
+    func subscribeToFriendRequests(for username: String) async {
+        guard let publicDB, !isLocalOnly, iCloudStatus == .available else { return }
+        let clean = username.sanitizedUsername
+        guard !clean.isEmpty else { return }
+
+        let subscriptionID = "friend-requests-\(clean)"
+
+        do {
+            _ = try await publicDB.subscription(for: CKSubscription.ID(subscriptionID))
+            return
+        } catch { /* not found — register */ }
+
+        let predicate = NSPredicate(format: "toUser == %@", clean)
+        let subscription = CKQuerySubscription(
+            recordType: "EphemeralFriendRequest",
+            predicate: predicate,
+            subscriptionID: subscriptionID,
+            options: [.firesOnRecordCreation]
+        )
+
+        let notificationInfo = CKSubscription.NotificationInfo()
+        notificationInfo.shouldSendContentAvailable = true
+        notificationInfo.alertBody = "Ai primit o nouă cerere de prietenie pe Blob! 🌱"
+        notificationInfo.soundName = "default"
+        notificationInfo.desiredKeys = ["fromUser"]
+        subscription.notificationInfo = notificationInfo
+
+        do {
+            try await publicDB.save(subscription)
+            print("☁️ Subscripție CloudKit activată pentru cereri de prietenie primite: @\(clean)")
+        } catch {
+            print("⚠️ Nu s-a putut salva subscripția pentru cereri de prietenie: \(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - Auto-Seed Development Schema
+
+    /// Încarcă automat toate tipurile de date și câmpurile în schema CloudKit Development.
+    /// Astfel, dezvoltatorul poate deschide CloudKit Console și să apese 'Deploy Schema Changes to Production'.
+    func seedDevelopmentSchemaIfNeeded() async {
+        guard let publicDB, let privateDB, !isLocalOnly, iCloudStatus == .available else { return }
+
+        let hasSeededKey = "blob_cloudkit_dev_schema_seeded_v3"
+        #if !DEBUG
+        if UserDefaults.standard.bool(forKey: hasSeededKey) { return }
+        #endif
+
+        print("☁️ Verificare și sincronizare automată a schemei complete CloudKit pentru Development...")
+
+        do {
+            // 1. EnvReport (Public DB)
+            let env = CKRecord(recordType: "EnvReport", recordID: CKRecord.ID(recordName: "_seed_EnvReport"))
+            env["latitude"] = 44.4268 as CKRecordValue
+            env["longitude"] = 26.1025 as CKRecordValue
+            env["pollutionScore"] = 42 as CKRecordValue
+            env["detectionResult"] = "Schema Seed Test" as CKRecordValue
+            env["timestamp"] = Date() as CKRecordValue
+            env["username"] = "seed_system" as CKRecordValue
+            env["pointsEarned"] = 10 as CKRecordValue
+            env["frequencyTitle"] = "Seed Title" as CKRecordValue
+            env["frequencyDescription"] = "Seed Description" as CKRecordValue
+
+            // Atașăm un asset de test pentru ca și câmpul 'photo' să fie creat în schema CloudKit
+            let seedPhotoURL = FileManager.default.temporaryDirectory.appendingPathComponent("seed_env_photo.jpg")
+            let dummyData = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46])
+            try? dummyData.write(to: seedPhotoURL)
+            env["photo"] = CKAsset(fileURL: seedPhotoURL)
+
+            // 2. UserIdentity (Public DB)
+            let user = CKRecord(recordType: "UserIdentity", recordID: CKRecord.ID(recordName: "_seed_UserIdentity"))
+            user["username"] = "seed_system" as CKRecordValue
+            user["displayName"] = "Seed User" as CKRecordValue
+            user["createdAt"] = Date() as CKRecordValue
+            user["referredBy"] = "none" as CKRecordValue
+            user["locationLatitude"] = 44.4268 as CKRecordValue
+            user["locationLongitude"] = 26.1025 as CKRecordValue
+            user["locationUpdatedAt"] = Date() as CKRecordValue
+            user["sharesLocation"] = 1 as CKRecordValue
+
+            // 3. FriendConnection (Public DB)
+            let friendConn = CKRecord(recordType: "FriendConnection", recordID: CKRecord.ID(recordName: "_seed_FriendConnection"))
+            friendConn["userA"] = "seed_user_a" as CKRecordValue
+            friendConn["userB"] = "seed_user_b" as CKRecordValue
+            friendConn["createdAt"] = Date() as CKRecordValue
+
+            // 4. EphemeralFriendRequest (Public DB)
+            let friendReq = CKRecord(recordType: "EphemeralFriendRequest", recordID: CKRecord.ID(recordName: "_seed_FriendReq"))
+            friendReq["fromUser"] = "seed_user_a" as CKRecordValue
+            friendReq["toUser"] = "seed_user_b" as CKRecordValue
+            friendReq["timestamp"] = Date() as CKRecordValue
+            friendReq["latitude"] = 44.4268 as CKRecordValue
+            friendReq["longitude"] = 26.1025 as CKRecordValue
+
+            // 5. EphemeralFriendEmoji (Public DB)
+            let friendEmoji = CKRecord(recordType: "EphemeralFriendEmoji", recordID: CKRecord.ID(recordName: "_seed_FriendEmoji"))
+            friendEmoji["fromUser"] = "seed_user_a" as CKRecordValue
+            friendEmoji["toUser"] = "seed_user_b" as CKRecordValue
+            friendEmoji["emoji"] = "🌱" as CKRecordValue
+            friendEmoji["timestamp"] = Date() as CKRecordValue
+
+            // 6. ReferralEvent (Public DB)
+            let refEvent = CKRecord(recordType: "ReferralEvent", recordID: CKRecord.ID(recordName: "_seed_ReferralEvent"))
+            refEvent["referrer"] = "seed_user_a" as CKRecordValue
+            refEvent["referredUser"] = "seed_user_b" as CKRecordValue
+            refEvent["pointsAwarded"] = 5 as CKRecordValue
+            refEvent["timestamp"] = Date() as CKRecordValue
+
+            let publicSeeds = [env, user, friendConn, friendReq, friendEmoji, refEvent]
+            _ = try? await publicDB.modifyRecords(saving: publicSeeds, deleting: [])
+
+            // 7. UserProfile (Private DB)
+            let profile = CKRecord(recordType: "UserProfile", recordID: CKRecord.ID(recordName: "_seed_UserProfile"))
+            profile["username"] = "seed_system" as CKRecordValue
+            profile["points"] = 100 as CKRecordValue
+            profile["createdAt"] = Date() as CKRecordValue
+
+            // 8. ScannedZone (Private DB)
+            let zone = CKRecord(recordType: "ScannedZone", recordID: CKRecord.ID(recordName: "_seed_ScannedZone"))
+            zone["name"] = "Seed Zone" as CKRecordValue
+            zone["pollutionScore"] = 50 as CKRecordValue
+            zone["date"] = Date() as CKRecordValue
+            zone["points"] = 10 as CKRecordValue
+
+            let privateSeeds = [profile, zone]
+            _ = try? await privateDB.modifyRecords(saving: privateSeeds, deleting: [])
+
+            // Ștergem recordurile temporare de seed (tipurile și câmpurile rămân înregistrate permanent în schemă!)
+            let pubIDs = publicSeeds.map { $0.recordID }
+            let privIDs = privateSeeds.map { $0.recordID }
+            _ = try? await publicDB.modifyRecords(saving: [], deleting: pubIDs)
+            _ = try? await privateDB.modifyRecords(saving: [], deleting: privIDs)
+
+            UserDefaults.standard.set(true, forKey: hasSeededKey)
+            print("✅ Schema CloudKit completă (toate cele 8 Record Types cu câmpuri) a fost inițializată în Development!")
+        } catch {
+            print("⚠️ Notă inițializare schemă CloudKit: \(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - Private Database — UserProfile
+
+    func fetchPrivateProfile() async throws -> UserProfile? {
+        guard let privateDB, !isLocalOnly, iCloudStatus == .available else {
+            throw CloudKitError.notAuthenticated
+        }
+        isSyncingPrivate = true
+        defer { isSyncingPrivate = false }
+
+        let query = CKQuery(recordType: "UserProfile", predicate: NSPredicate(value: true))
+        query.sortDescriptors = [NSSortDescriptor(key: "createdAt", ascending: false)]
+
+        do {
+            let result = try await privateDB.records(matching: query, resultsLimit: 1)
+            if let (_, recordResult) = result.matchResults.first,
+               case .success(let record) = recordResult,
+               let profile = UserProfile(from: record) {
+                lastError = nil
+                return profile
+            }
+            return nil
+        } catch let ckError as CKError {
+            throw map(ckError)
+        }
+    }
+
+    func savePrivateProfile(username: String, points: Int? = nil, displayName: String? = nil) async throws {
+        guard let privateDB, !isLocalOnly, iCloudStatus == .available else { return }
+
+        let query = CKQuery(recordType: "UserProfile", predicate: NSPredicate(value: true))
+        let result = try? await privateDB.records(matching: query, resultsLimit: 1)
+        var record: CKRecord
+
+        if let (_, res) = result?.matchResults.first,
+           case .success(let existing) = res {
+            record = existing
+        } else {
+            record = CKRecord(recordType: "UserProfile")
+        }
+
+        record["username"] = username as CKRecordValue
+        if let displayName = displayName, !displayName.isEmpty {
+            record["displayName"] = displayName as CKRecordValue
+        }
+        if let points = points {
+            record["points"] = points as CKRecordValue
+        }
+        record["deviceUUID"] = DeviceIdentityManager.deviceUUID as CKRecordValue
+        record["updatedAt"] = Date() as CKRecordValue
+
+        do {
+            _ = try await privateDB.save(record)
+            lastError = nil
+        } catch let ckError as CKError {
+            throw map(ckError)
+        }
+    }
+
+    /// Salvează scorul recalculat în baza de date CloudKit (UserProfile privat și UserIdentity public)
+    func saveUserScore(username: String, points: Int) async {
+        guard !isLocalOnly, iCloudStatus == .available else { return }
+
+        // 1. Salvare în baza de date privată (UserProfile)
+        try? await savePrivateProfile(username: username, points: points)
+
+        // 2. Salvare în baza de date publică (UserIdentity)
+        let clean = username.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !clean.isEmpty, let publicDB {
+            let recordID = CKRecord.ID(recordName: "user_\(clean)")
+            do {
+                let userRecord = try await publicDB.record(for: recordID)
+                userRecord["score"] = points as CKRecordValue
+                userRecord["updatedAt"] = Date() as CKRecordValue
+                _ = try await publicDB.save(userRecord)
+                print("☁️ Scor sincronizat în CloudKit: \(points) pct pentru @\(clean)")
+            } catch {
+                print("⚠️ Salvare scor UserIdentity opțională: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// Șterge zonele duplicate din Private Database
+    func deletePrivateZones(matching dates: [Date]) async {
+        guard let privateDB, !isLocalOnly, !dates.isEmpty else { return }
+        let query = CKQuery(recordType: "ScannedZone", predicate: NSPredicate(value: true))
+        do {
+            let result = try await privateDB.records(matching: query, resultsLimit: 300)
+            var idsToDelete: [CKRecord.ID] = []
+            for (id, res) in result.matchResults {
+                if case .success(let record) = res, let date = record["date"] as? Date {
+                    if dates.contains(where: { abs($0.timeIntervalSince(date)) < 2.5 }) {
+                        idsToDelete.append(id)
+                    }
+                }
+            }
+            if !idsToDelete.isEmpty {
+                _ = try? await privateDB.modifyRecords(saving: [], deleting: idsToDelete)
+                print("☁️ CloudKit: șterse \(idsToDelete.count) zone duplicate din Private DB.")
+            }
+        } catch {
+            print("⚠️ CloudKit deletePrivateZones: \(error.localizedDescription)")
+        }
+    }
+
+
+    // MARK: - Private Database — ScannedZone
+
+    func fetchPrivateZones() async throws -> [ScannedZone] {
+        isSyncingPrivate = true
+        defer { isSyncingPrivate = false }
+
+        guard let privateDB, !isLocalOnly, iCloudStatus == .available else {
+            return cachedZones()
+        }
+
+        let query = CKQuery(recordType: "ScannedZone", predicate: NSPredicate(value: true))
+        query.sortDescriptors = [NSSortDescriptor(key: "date", ascending: false)]
+
+        do {
+            var zones: [ScannedZone] = []
+            var cursor: CKQueryOperation.Cursor? = nil
+
+            repeat {
+                let result: (matchResults: [(CKRecord.ID, Result<CKRecord, Error>)], queryCursor: CKQueryOperation.Cursor?)
+                if let c = cursor {
+                    result = try await privateDB.records(continuingMatchFrom: c, resultsLimit: 100)
+                } else {
+                    result = try await privateDB.records(matching: query, resultsLimit: 100)
+                }
+                cursor = result.queryCursor
+                let batch = result.matchResults.compactMap { _, res -> ScannedZone? in
+                    guard case .success(let record) = res else { return nil }
+                    return ScannedZone(from: record)
+                }
+                zones.append(contentsOf: batch)
+            } while cursor != nil
+
+            cacheZones(zones)
+            lastError = nil
+            return zones
+
+        } catch let ckError as CKError {
+            lastError = map(ckError)
+            return cachedZones()
+        }
+    }
+
+
+    // MARK: - Delete All Private User Data
+
+    /// Șterge toate înregistrările private ale utilizatorului (UserProfile și ScannedZone).
+    /// Apelat best-effort la ștergerea contului — erorile sunt tratate silently.
+    func deletePrivateUserData() async {
+        guard let privateDB, !isLocalOnly, iCloudStatus == .available else { return }
+
+        let recordTypes = ["UserProfile", "ScannedZone"]
+        for recordType in recordTypes {
+            let query = CKQuery(recordType: recordType, predicate: NSPredicate(value: true))
+            do {
+                var cursor: CKQueryOperation.Cursor? = nil
+                var idsToDelete: [CKRecord.ID] = []
+
+                repeat {
+                    let result: (matchResults: [(CKRecord.ID, Result<CKRecord, Error>)], queryCursor: CKQueryOperation.Cursor?)
+                    if let c = cursor {
+                        result = try await privateDB.records(continuingMatchFrom: c, resultsLimit: 100)
+                    } else {
+                        result = try await privateDB.records(matching: query, resultsLimit: 100)
+                    }
+                    cursor = result.queryCursor
+                    let ids = result.matchResults.compactMap { id, res -> CKRecord.ID? in
+                        if case .success = res { return id }
+                        return nil
+                    }
+                    idsToDelete.append(contentsOf: ids)
+                } while cursor != nil
+
+                // Șterge în batch-uri de 400 (limita CKModifyRecordsOperation)
+                for chunk in stride(from: 0, to: idsToDelete.count, by: 400) {
+                    let batch = Array(idsToDelete[chunk ..< min(chunk + 400, idsToDelete.count)])
+                    _ = try? await privateDB.modifyRecords(saving: [], deleting: batch)
+                }
+
+                print("☁️ CloudKit: șterse \(idsToDelete.count) înregistrări \(recordType)")
+            } catch {
+                print("⚠️ CloudKit deletePrivateUserData (\(recordType)): \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func savePrivateZone(_ zone: ScannedZone) async throws {
+        // Always update local cache
+        var all = cachedZones()
+        all.insert(zone, at: 0)
+        cacheZones(all)
+
+        guard let privateDB, !isLocalOnly, iCloudStatus == .available else { return }
+
+        let record = CKRecord(recordType: "ScannedZone")
+        record["name"]           = zone.name           as CKRecordValue
+        record["pollutionScore"] = zone.pollutionScore as CKRecordValue
+        record["date"]           = zone.date           as CKRecordValue
+        record["points"]         = zone.points         as CKRecordValue
+
+        do {
+            _ = try await privateDB.save(record)
+            lastError = nil
+        } catch let ckError as CKError {
+            lastError = map(ckError)
+        }
+    }
+
+    // MARK: - Local Cache (UserDefaults JSON)
+
+    private func cacheReports(_ reports: [EnvReport]) {
+        let dicts = reports.map { r -> [String: Any] in
+            ["lat": r.latitude, "lon": r.longitude,
+             "score": r.pollutionScore, "result": r.detectionResult,
+             "ts": r.timeStamp.timeIntervalSince1970, "user": r.username]
+        }
+        UserDefaults.standard.set(dicts, forKey: CacheKey.reports)
+    }
+
+    private func cachedReports() -> [EnvReport] {
+        guard let dicts = UserDefaults.standard.array(forKey: CacheKey.reports) as? [[String: Any]]
+        else { return [] }
+        return dicts.compactMap { d -> EnvReport? in
+            guard let lat    = d["lat"]    as? Double,
+                  let lon    = d["lon"]    as? Double,
+                  let score  = d["score"]  as? Int,
+                  let result = d["result"] as? String,
+                  let ts     = d["ts"]     as? Double,
+                  let user   = d["user"]   as? String
+            else { return nil }
+            return EnvReport(
+                latitude: lat, longitude: lon,
+                pollutionScore: score, detectionResult: result,
+                timeStamp: Date(timeIntervalSince1970: ts), username: user
+            )
+        }
+    }
+
+    private func cacheZones(_ zones: [ScannedZone]) {
+        let dicts = zones.map { z -> [String: Any] in
+            ["name": z.name, "score": z.pollutionScore, "date": z.date.timeIntervalSince1970,
+             "points": z.points]
+        }
+        UserDefaults.standard.set(dicts, forKey: CacheKey.zones)
+    }
+
+    private func cachedZones() -> [ScannedZone] {
+        guard let dicts = UserDefaults.standard.array(forKey: CacheKey.zones) as? [[String: Any]]
+        else { return [] }
+        return dicts.compactMap { d -> ScannedZone? in
+            guard let name  = d["name"]  as? String,
+                  let score = d["score"] as? Int,
+                  let ts    = d["date"]  as? Double
+            else { return nil }
+            return ScannedZone(
+                name: name, pollutionScore: score,
+                date: Date(timeIntervalSince1970: ts),
+                // Older cache entries did not store points. Do not invent a 15-point
+                // reward for each scan when rebuilding the user's balance.
+                points: d["points"] as? Int ?? 0
+            )
+        }
+    }
+
+    // MARK: - CKError Mapping
+
+    private func map(_ error: CKError) -> CloudKitError {
+        switch error.code {
+        case .networkUnavailable, .networkFailure:
+            return .networkUnavailable
+        case .notAuthenticated, .permissionFailure:
+            return .notAuthenticated
+        case .unknownItem:
+            return .recordNotFound
+        default:
+            return .serverError(error.localizedDescription)
+        }
+    }
+}
+
+// MARK: - CKRecord Initialisers
+
+extension EnvReport {
+    init?(from record: CKRecord) {
+        guard
+            let lat    = record["latitude"]        as? Double,
+            let lon    = record["longitude"]       as? Double,
+            let score  = record["pollutionScore"]  as? Int,
+            let result = record["detectionResult"] as? String,
+            let ts     = record["timestamp"]       as? Date,
+            let user   = record["username"]        as? String
+        else { return nil }
+
+        // Missing legacy awards are unknown; never invent points while importing history.
+        let points = max(0, min((record["pointsEarned"] as? Int) ?? 0, 26))
+        let fTitle = (record["frequencyTitle"] as? String) ?? "Zonă adăugată"
+        let fDesc  = (record["frequencyDescription"] as? String) ?? "Zonă adăugată cu succes în activitatea ta"
+
+        self.init(
+            latitude: lat, longitude: lon,
+            pollutionScore: score, detectionResult: result,
+            timeStamp: ts, username: user,
+            pointsEarned: points,
+            frequencyTitle: fTitle,
+            frequencyDescription: fDesc,
+            cloudRecordName: record.recordID.recordName   // ← stocăm ID-ul CKRecord pentru ștergere ulterioară
+        )
+    }
+}
+
+extension ScannedZone {
+    init?(from record: CKRecord) {
+        guard
+            let name  = record["name"]           as? String,
+            let score = record["pollutionScore"] as? Int,
+            let date  = record["date"]           as? Date
+        else { return nil }
+        // Legacy CloudKit records may not have an award value. Treat it as unknown
+        // (zero) instead of fabricating 15 points per scan during score repair.
+        let points = (record["points"] as? Int) ?? 0
+        self.init(name: name, pollutionScore: score, date: date, points: points)
+    }
+}
+
+// MARK: - UserProfile Model
+
+struct UserProfile {
+    let username: String
+    let points: Int
+
+    init?(from record: CKRecord) {
+        guard let name = record["username"] as? String else { return nil }
+        self.username = name
+        self.points = (record["points"] as? Int) ?? 0
+    }
+}
+
+// MARK: - Ephemeral Friend Request & Emoji Models (Fără stocare permanentă în CloudKit)
+
+public struct EphemeralFriendRequest: Identifiable, Sendable {
+    public let id: String
+    public let fromUser: String
+    public let toUser: String
+    public let latitude: Double?
+    public let longitude: Double?
+    public let timestamp: Date
+}
+
+public struct EphemeralFriendEmoji: Identifiable, Sendable {
+    public let id: String
+    public let fromUser: String
+    public let toUser: String
+    public let emoji: String
+    public let timestamp: Date
+}
+
+// MARK: - Ephemeral Social Interactions (Auto-Delete)
+
+extension CloudKitService {
+
+    /// Trimite o cerere de prietenie efemeră în CloudKit
+    func sendFriendRequest(fromUser: String, toUser: String) async throws {
+        guard let publicDB, !isLocalOnly, iCloudStatus == .available else { throw CloudKitError.notAuthenticated }
+
+        let cleanToUser = toUser.sanitizedUsername
+        let cleanFromUser = fromUser.sanitizedUsername
+        guard !cleanFromUser.isEmpty, !cleanToUser.isEmpty, cleanFromUser != cleanToUser else { return }
+        let targetQuery = CKQuery(recordType: "UserIdentity", predicate: NSPredicate(format: "username == %@", cleanToUser))
+        let target = try await publicDB.records(matching: targetQuery, resultsLimit: 1)
+        guard !target.matchResults.isEmpty else { throw CloudKitError.recordNotFound }
+        let duplicateQuery = CKQuery(recordType: "EphemeralFriendRequest", predicate: NSPredicate(format: "fromUser == %@ AND toUser == %@", cleanFromUser, cleanToUser))
+        let pending = try await publicDB.records(matching: duplicateQuery, resultsLimit: 1)
+        guard pending.matchResults.isEmpty else { return }
+
+        let record = CKRecord(recordType: "EphemeralFriendRequest")
+        record["fromUser"] = cleanFromUser as CKRecordValue
+        record["toUser"] = cleanToUser as CKRecordValue
+        record["timestamp"] = Date() as CKRecordValue
+        _ = try await publicDB.save(record)
+    }
+
+    /// Verifică cererile de prietenie primite și le returnează
+    func fetchIncomingFriendRequests(for username: String) async -> [EphemeralFriendRequest] {
+        guard let publicDB, !isLocalOnly, iCloudStatus == .available else { return [] }
+        let cleanUsername = username.sanitizedUsername
+        guard !cleanUsername.isEmpty else { return [] }
+
+        let predicate = NSPredicate(format: "toUser == %@", cleanUsername)
+        let query = CKQuery(recordType: "EphemeralFriendRequest", predicate: predicate)
+
+        do {
+            let result = try await publicDB.records(matching: query, resultsLimit: 20)
+            return result.matchResults.compactMap { id, res -> EphemeralFriendRequest? in
+                guard case .success(let record) = res,
+                      let fromUser = record["fromUser"] as? String,
+                      let toUser = record["toUser"] as? String,
+                      let ts = record["timestamp"] as? Date
+                else { return nil }
+
+                let lat = record["latitude"] as? Double
+                let lon = record["longitude"] as? Double
+
+                return EphemeralFriendRequest(
+                    id: id.recordName,
+                    fromUser: fromUser.sanitizedUsername,
+                    toUser: toUser.sanitizedUsername,
+                    latitude: lat,
+                    longitude: lon,
+                    timestamp: ts
+                )
+            }
+        } catch {
+            return []
+        }
+    }
+
+    /// Șterge o înregistrare efemeră (cerere sau emoji) din CloudKit pentru a nu rămâne salvată
+    func deleteEphemeralRecord(recordName: String) async {
+        guard let publicDB, !isLocalOnly, iCloudStatus == .available else { return }
+        let recordID = CKRecord.ID(recordName: recordName)
+        _ = try? await publicDB.deleteRecord(withID: recordID)
+    }
+
+    /// Trimite o reacție cu emoji efemeră către un prieten
+    func sendEphemeralEmoji(fromUser: String, toUser: String, emoji: String) async throws {
+        guard let publicDB, !isLocalOnly, iCloudStatus == .available else { return }
+
+        let cleanToUser = toUser.sanitizedUsername
+        let cleanFromUser = fromUser.sanitizedUsername
+
+        let record = CKRecord(recordType: "EphemeralFriendEmoji")
+        record["fromUser"] = cleanFromUser as CKRecordValue
+        record["toUser"] = cleanToUser as CKRecordValue
+        record["emoji"] = emoji as CKRecordValue
+        record["timestamp"] = Date() as CKRecordValue
+
+        _ = try await publicDB.save(record)
+    }
+
+    /// Preia emoji-urile primite și le curăță imediat din CloudKit (ephemeral / zero residual storage)
+    func fetchAndConsumeIncomingEmojis(for username: String) async -> [EphemeralFriendEmoji] {
+        guard let publicDB, !isLocalOnly, iCloudStatus == .available else { return [] }
+        let cleanUsername = username.sanitizedUsername
+        guard !cleanUsername.isEmpty else { return [] }
+
+        let predicate = NSPredicate(format: "toUser == %@", cleanUsername)
+        let query = CKQuery(recordType: "EphemeralFriendEmoji", predicate: predicate)
+
+        do {
+            let result = try await publicDB.records(matching: query, resultsLimit: 20)
+            var emojis: [EphemeralFriendEmoji] = []
+            var idsToDelete: [CKRecord.ID] = []
+
+            for (id, res) in result.matchResults {
+                guard case .success(let record) = res,
+                      let fromUser = record["fromUser"] as? String,
+                      let toUser = record["toUser"] as? String,
+                      let emoji = record["emoji"] as? String,
+                      let ts = record["timestamp"] as? Date
+                else { continue }
+
+                emojis.append(EphemeralFriendEmoji(
+                    id: id.recordName,
+                    fromUser: fromUser,
+                    toUser: toUser,
+                    emoji: emoji,
+                    timestamp: ts
+                ))
+                idsToDelete.append(id)
+            }
+
+            // Ștergem imediat din CloudKit pentru a nu rămâne salvate!
+            if !idsToDelete.isEmpty {
+                for id in idsToDelete {
+                    _ = try? await publicDB.deleteRecord(withID: id)
+                }
+            }
+
+            return emojis
+        } catch {
+            return []
+        }
+    }
+}

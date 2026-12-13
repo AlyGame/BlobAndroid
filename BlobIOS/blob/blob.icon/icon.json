@@ -1,0 +1,40 @@
+{
+  "fill" : {
+    "solid" : "display-p3:0.18039,0.54510,0.34118,1.00000"
+  },
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "fill" : {
+            "solid" : "display-p3:0.98431,1.00000,0.99608,1.00000"
+          },
+          "glass" : true,
+          "image-name" : "blob logo 2.png",
+          "name" : "blob logo 2",
+          "position" : {
+            "scale" : 1,
+            "translation-in-points" : [
+              0,
+              -13.921875
+            ]
+          }
+        }
+      ],
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.5
+      },
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.5
+      }
+    }
+  ],
+  "supported-platforms" : {
+    "circles" : [
+      "watchOS"
+    ],
+    "squares" : "shared"
+  }
+}
