@@ -142,3 +142,23 @@ export function ContrastHalfIcon({
     </svg>
   );
 }
+
+export function ShieldLockIcon({
+  size = 18,
+  color = '#9A9AA0',
+}: {
+  size?: number;
+  color?: string;
+}) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        fillRule="evenodd"
+        clipRule="evenodd"
+        d="M12 2.5L4.5 5.6V11.3C4.5 16.15 7.7 20.55 12 21.8C16.3 20.55 19.5 16.15 19.5 11.3V5.6L12 2.5ZM12 8.2C10.95 8.2 10.1 9.05 10.1 10.1C10.1 10.82 10.5 11.45 11.1 11.77V14.3C11.1 14.8 11.5 15.2 12 15.2C12.5 15.2 12.9 14.8 12.9 14.3V11.77C13.5 11.45 13.9 10.82 13.9 10.1C13.9 9.05 13.05 8.2 12 8.2Z"
+        fill={color}
+      />
+    </svg>
+  );
+}
+

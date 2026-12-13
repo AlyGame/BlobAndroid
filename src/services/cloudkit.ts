@@ -169,7 +169,7 @@ export function loadPersistedState(): {
 } {
   const onboarded = readStorage(STORAGE_KEYS.onboarded) === 'true';
   const savedLang = readStorage(STORAGE_KEYS.language);
-  const language: Language = savedLang === 'en' || savedLang === 'ro' ? savedLang : 'ro';
+  const language: Language = savedLang === 'en' || savedLang === 'ro' ? savedLang : 'en';
 
   let profile: UserProfile | null = null;
   try {
@@ -219,7 +219,7 @@ export function loadPersistedState(): {
   const appearance: Appearance =
     savedAppearance === 'light' || savedAppearance === 'dark' || savedAppearance === 'automatic'
       ? savedAppearance
-      : 'dark';
+      : 'light';
 
   let notifications: NotificationSettings = {
     weeklySummary: true,

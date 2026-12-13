@@ -97,13 +97,13 @@ export const copy: Record<
     scannedZonesTitle: string;
     deleteReport: string;
     viewOnMap: string;
-    demoSetup: string;
-    passwordOptional: string;
-    includeDemoData: string;
-    enterDemo: string;
-    continueDemo: string;
-    demoFootnote: string;
-    demoQuickHint: string;
+    profileSetup: string;
+    usernamePlaceholder: string;
+    passwordPlaceholder: string;
+    confirmPasswordPlaceholder: string;
+    passwordMismatch: string;
+    continueBtn: string;
+    cloudkitOnboardingFootnote: string;
     // Rewards
     rewardsTitle: string;
     ecoBalance: string;
@@ -280,15 +280,14 @@ export const copy: Record<
     scannedZonesTitle: 'Zone scanate',
     deleteReport: 'Șterge raportul',
     viewOnMap: 'Vezi pe hartă',
-    demoSetup: 'Autentificare Demo',
-    passwordOptional: 'Parolă (opțională în demo)',
-    includeDemoData: 'Populează cu date demo',
-    enterDemo: 'Intră în modul Demo',
-    continueDemo: 'Continuă în Demo',
-    demoFootnote:
-      'Mod demo local · Fără bază de date conectată încă. Poți explora toată interfața instant.',
-    demoQuickHint:
-      'Lasă câmpurile libere pentru acces instant ca @alex_eco sau personalizează contul.',
+    profileSetup: 'CONFIGURARE PROFIL',
+    usernamePlaceholder: 'Nume utilizator',
+    passwordPlaceholder: 'Parolă (min. 6 caractere)',
+    confirmPasswordPlaceholder: 'Confirmă parola',
+    passwordMismatch: 'Parolele nu coincid.',
+    continueBtn: 'Continuă',
+    cloudkitOnboardingFootnote:
+      'Profilul și rapoartele tale sunt sincronizate în siguranță în cloud-ul securizat Apple CloudKit.',
     rewardsTitle: 'Recompense',
     ecoBalance: 'SOLD ECO',
     availableRewards: 'Disponibile',
@@ -460,15 +459,14 @@ export const copy: Record<
     scannedZonesTitle: 'Scanned zones',
     deleteReport: 'Delete report',
     viewOnMap: 'View on map',
-    demoSetup: 'Demo Sign In',
-    passwordOptional: 'Password (optional in demo)',
-    includeDemoData: 'Include demo data',
-    enterDemo: 'Enter Demo Mode',
-    continueDemo: 'Continue to Demo',
-    demoFootnote:
-      'Local demo mode · No database connected yet. Explore the full interface right away.',
-    demoQuickHint:
-      'Leave fields blank for instant access as @alex_eco or customize your account.',
+    profileSetup: 'PROFILE SETUP',
+    usernamePlaceholder: 'Username',
+    passwordPlaceholder: 'Password (min. 6 characters)',
+    confirmPasswordPlaceholder: 'Confirm password',
+    passwordMismatch: 'Passwords do not match.',
+    continueBtn: 'Continue',
+    cloudkitOnboardingFootnote:
+      'Your profile and reports are securely synchronized in Apple CloudKit secure cloud.',
     rewardsTitle: 'Rewards',
     ecoBalance: 'ECO BALANCE',
     availableRewards: 'Available',
