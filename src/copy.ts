@@ -104,7 +104,38 @@ export const copy: Record<
     passwordMismatch: string;
     continueBtn: string;
     cloudkitOnboardingFootnote: string;
-    // Rewards
+    // Onboarding & Login (BlobIOS parity)
+    createAccountTab: string;
+    loginAccountTab: string;
+    referralCodePlaceholder: string;
+    referralBonusTag: string;
+    signedSecurityFooter: string;
+    usernameInvalid: string;
+    usernameTaken: string;
+    usernameAvailable: string;
+    checkingUsername: string;
+    discoverTitle: string;
+    discoverSubtitle: string;
+    feature1Title: string;
+    feature1Desc: string;
+    feature2Title: string;
+    feature2Desc: string;
+    feature3Title: string;
+    feature3Desc: string;
+    skipBtn: string;
+    backBtn: string;
+    getStartedBtn: string;
+    recoverAccountTitle: string;
+    recoverAccountHint: string;
+    recoverAccountBtn: string;
+    accountNotFound: string;
+    welcomeBack: string;
+    deviceVerified: string;
+    unlockFaceId: string;
+    enableFaceId: string;
+    continueAs: string;
+    useAnotherAccount: string;
+    // Rewards & Business Upload
     rewardsTitle: string;
     ecoBalance: string;
     availableRewards: string;
@@ -128,6 +159,13 @@ export const copy: Record<
     cleanedStatus: string;
     reportedStatus: string;
     archivedStatus: string;
+    businessUploadTrigger: string;
+    businessSheetTitle: string;
+    businessSignedInAs: string;
+    manageBusinessOffers: string;
+    uploadOfferBtn: string;
+    offerUploadedToast: string;
+    openFullPortal: string;
     // Portal & Auth
     portalTrigger: string;
     portalTitle: string;
@@ -189,7 +227,7 @@ export const copy: Record<
   ro: {
     welcome: 'Bine ai venit pe Blob',
     subtitle:
-      'Scanează deșeurile, monitorizează eco score-ul și contribuie activ la o comunitate mai curată.',
+      'Scanează deșeurile, monitorizează scorul ecologic și contribuie activ la o comunitate mai curată.',
     language: 'Limbă',
     languageName: 'Română',
     firstName: 'Prenume',
@@ -221,8 +259,8 @@ export const copy: Record<
     pollution: 'Nivel de poluare',
     earned: 'Puncte câștigate',
     save: 'Salvează raportul',
-    saved: 'Raport salvat și sincronizat local.',
-    savedCloudKit: 'Raport salvat și sincronizat în Apple CloudKit.',
+    saved: 'Scanare salvată strict local pe dispozitiv.',
+    savedCloudKit: 'Scanare salvată local pe dispozitiv (scorul tău a fost actualizat în CloudKit).',
     addPhoto: 'Adaugă fotografie',
     changePhoto: 'Schimbă fotografia',
     ecoScoreLabel: 'Eco score',
@@ -250,7 +288,7 @@ export const copy: Record<
     uploadPhoto: 'Încarcă fotografie',
     scanning: 'Se analizează zona...',
     cloudkitSubtitle:
-      'Conectează un container Apple CloudKit JS pentru sincronizare nativă între iOS, Android și Web.',
+      'Conectează containerul Apple CloudKit JS (iCloud.com.sebastian.blob) pentru identități, scoruri și oferte business.',
     cloudkitConnected: 'Conectat la CloudKit',
     cloudkitLocalOnly: 'Mod local activ (Offline-First)',
     cloudkitConfigure: 'Configurare CloudKit DB',
@@ -267,9 +305,9 @@ export const copy: Record<
     helpStepRewardsTitle: '3. Câștigă și revendică puncte',
     helpStepRewardsBody: 'Primești +10 puncte la fiecare raport salvat pentru recompense eco.',
     privacyDesc:
-      'Scanările, Eco Score-ul și preferințele tale rămân private pe dispozitivul tău. Poți șterge profilul și datele salvate oricând.',
-    privacyLocalTitle: 'Stocare pe dispozitiv',
-    privacyLocalBody: 'Rapoartele și setările tale sunt păstrate local, fără urmărire externă.',
+      'Scanările și fotografiile tale rămân strict private pe dispozitiv și NU sunt încărcate în cloud. Doar identitatea contului, scorul și recompensele folosesc CloudKit.',
+    privacyLocalTitle: 'Scanări strict pe dispozitiv',
+    privacyLocalBody: 'Fotografiile și rapoartele de scanare rămân exclusiv local, fără upload în cloud.',
     privacyCameraTitle: 'Cameră și fotografii',
     privacyCameraBody: 'Accesate doar atunci când fotografiezi sau încarci o scanare.',
     privacyLocationTitle: 'Localizare',
@@ -281,13 +319,43 @@ export const copy: Record<
     deleteReport: 'Șterge raportul',
     viewOnMap: 'Vezi pe hartă',
     profileSetup: 'CONFIGURARE PROFIL',
-    usernamePlaceholder: 'Nume utilizator',
+    usernamePlaceholder: 'Nume de utilizator',
     passwordPlaceholder: 'Parolă (min. 6 caractere)',
     confirmPasswordPlaceholder: 'Confirmă parola',
     passwordMismatch: 'Parolele nu coincid.',
     continueBtn: 'Continuă',
     cloudkitOnboardingFootnote:
-      'Profilul și rapoartele tale sunt sincronizate în siguranță în cloud-ul securizat Apple CloudKit.',
+      'Identitatea profilului tău este semnată pe dispozitiv și sincronizată în siguranță în Apple CloudKit. Scanările rămân local.',
+    createAccountTab: 'Cont nou',
+    loginAccountTab: 'Am deja cont',
+    referralCodePlaceholder: 'Cod recomandare / prieten (opțional)',
+    referralBonusTag: '+5 pct',
+    signedSecurityFooter: 'Securizat prin CloudKit & semnat pe acest dispozitiv.',
+    usernameInvalid: 'Folosește 3-20 caractere (litere mici, cifre, _ sau .), fără spații.',
+    usernameTaken: 'Acest username este deja asociat altui cont CloudKit.',
+    usernameAvailable: 'Nume de utilizator disponibil',
+    checkingUsername: 'Se verifică disponibilitatea…',
+    discoverTitle: 'Descoperă Blob',
+    discoverSubtitle: 'Explorează funcționalitățile create pentru a proteja natura și a câștiga puncte.',
+    feature1Title: 'Scor Ecologic & Monitorizare',
+    feature1Desc: 'Calculează scorul ecologic al zonei tale în timp real și urmărește progresul comunității.',
+    feature2Title: 'Scanare & Detecție Deșeuri',
+    feature2Desc: 'Fotografiază și identifică deșeurile din jur, salvându-le local pe harta interactivă.',
+    feature3Title: 'Hartă & Recompense',
+    feature3Desc: 'Primești +10 puncte per scanare și le poți revendica pe oferte de la business-uri eco.',
+    skipBtn: 'Sari peste',
+    backBtn: 'Înapoi',
+    getStartedBtn: 'Să începem',
+    recoverAccountTitle: 'Autentificare cont existent',
+    recoverAccountHint: 'Introdu numele tău de utilizator (@username) pentru a-ți recupera profilul și punctele din CloudKit.',
+    recoverAccountBtn: 'Intră în cont',
+    accountNotFound: 'Nu am găsit niciun cont înregistrat cu acest username.',
+    welcomeBack: 'Bun venit înapoi',
+    deviceVerified: 'Dispozitiv și cont CloudKit verificate',
+    unlockFaceId: 'Deblochează cu Face ID / Passkey',
+    enableFaceId: 'Activează Face ID / Passkey',
+    continueAs: 'Continuă ca',
+    useAnotherAccount: 'Folosește alt cont / Creează cont nou',
     rewardsTitle: 'Recompense',
     ecoBalance: 'SOLD ECO',
     availableRewards: 'Disponibile',
@@ -311,6 +379,13 @@ export const copy: Record<
     cleanedStatus: 'Curățat',
     reportedStatus: 'Raportat',
     archivedStatus: 'Arhivat',
+    businessUploadTrigger: 'Încarcă ofertă Business',
+    businessSheetTitle: 'Oferte Business · CloudKit',
+    businessSignedInAs: 'Conectat ca partener',
+    manageBusinessOffers: 'Ofertele tale active',
+    uploadOfferBtn: 'Publică oferta în CloudKit',
+    offerUploadedToast: 'Oferta business a fost publicată!',
+    openFullPortal: 'Deschide Portalul complet',
     portalTrigger: 'Portal Parteneri & Admin',
     portalTitle: 'Portal Blob Web',
     portalSubtitle: 'Administrare recompense pentru parteneri și monitorizare zone raportate.',
@@ -400,8 +475,8 @@ export const copy: Record<
     pollution: 'Pollution level',
     earned: 'Points earned',
     save: 'Save report',
-    saved: 'Report saved locally.',
-    savedCloudKit: 'Report saved and synchronized to Apple CloudKit.',
+    saved: 'Scan saved locally on your device.',
+    savedCloudKit: 'Scan saved locally on device (your points balance synced to CloudKit).',
     addPhoto: 'Add photo',
     changePhoto: 'Change photo',
     ecoScoreLabel: 'Eco score',
@@ -429,7 +504,7 @@ export const copy: Record<
     uploadPhoto: 'Upload photo',
     scanning: 'Analyzing area...',
     cloudkitSubtitle:
-      'Connect an Apple CloudKit JS container for native cross-platform sync across iOS, Android, and Web.',
+      'Connect your Apple CloudKit JS container (iCloud.com.sebastian.blob) for identities, points, and business offers.',
     cloudkitConnected: 'Connected to CloudKit',
     cloudkitLocalOnly: 'Local mode active (Offline-First)',
     cloudkitConfigure: 'Configure CloudKit DB',
@@ -446,9 +521,9 @@ export const copy: Record<
     helpStepRewardsTitle: '3. Earn & redeem points',
     helpStepRewardsBody: 'Earn +10 points for every saved scan and unlock partner rewards.',
     privacyDesc:
-      'Your scans, Eco Score, and preferences stay private on your device. You can delete your profile and saved data at any time.',
-    privacyLocalTitle: 'On-device storage',
-    privacyLocalBody: 'Your reports and preferences are stored locally without external tracking.',
+      'Your scans and photos stay strictly private on your device and are NOT uploaded to the cloud. Only your profile identity, points, and business offers use CloudKit.',
+    privacyLocalTitle: 'Scans stay on-device',
+    privacyLocalBody: 'Scan photos and waste reports stay strictly local without cloud uploads.',
     privacyCameraTitle: 'Camera & Photos',
     privacyCameraBody: 'Only accessed when you capture or upload a waste scan photo.',
     privacyLocationTitle: 'Location',
@@ -466,7 +541,37 @@ export const copy: Record<
     passwordMismatch: 'Passwords do not match.',
     continueBtn: 'Continue',
     cloudkitOnboardingFootnote:
-      'Your profile and reports are securely synchronized in Apple CloudKit secure cloud.',
+      'Your profile identity is signed on-device and securely synchronized with Apple CloudKit. Scans stay local.',
+    createAccountTab: 'New account',
+    loginAccountTab: 'I have an account',
+    referralCodePlaceholder: 'Referral / friend code (optional)',
+    referralBonusTag: '+5 pts',
+    signedSecurityFooter: 'Secured via CloudKit & signed on this device.',
+    usernameInvalid: 'Use 3-20 characters (lowercase letters, digits, _ or .), no spaces.',
+    usernameTaken: 'This username is already linked to another CloudKit account.',
+    usernameAvailable: 'Username is available',
+    checkingUsername: 'Checking availability…',
+    discoverTitle: 'Discover Blob',
+    discoverSubtitle: 'Explore the features designed to protect nature and earn points.',
+    feature1Title: 'Eco Score & Monitoring',
+    feature1Desc: 'Calculate your area’s eco score in real-time and track community progress.',
+    feature2Title: 'Scan & Detect Waste',
+    feature2Desc: 'Take a photo to identify waste and log it locally onto the interactive map.',
+    feature3Title: 'Map & Rewards',
+    feature3Desc: 'Earn up to 10 points per scan and redeem offers from eco business partners.',
+    skipBtn: 'Skip',
+    backBtn: 'Back',
+    getStartedBtn: 'Get Started',
+    recoverAccountTitle: 'Sign in to existing account',
+    recoverAccountHint: 'Enter your @username to recover your profile and points balance from CloudKit.',
+    recoverAccountBtn: 'Sign in',
+    accountNotFound: 'No registered account found for this username.',
+    welcomeBack: 'Welcome back',
+    deviceVerified: 'Device & CloudKit Account Verified',
+    unlockFaceId: 'Unlock with Face ID / Passkey',
+    enableFaceId: 'Enable Face ID / Passkey',
+    continueAs: 'Continue as',
+    useAnotherAccount: 'Use another account / Create new',
     rewardsTitle: 'Rewards',
     ecoBalance: 'ECO BALANCE',
     availableRewards: 'Available',
@@ -490,6 +595,13 @@ export const copy: Record<
     cleanedStatus: 'Cleaned',
     reportedStatus: 'Reported',
     archivedStatus: 'Archived',
+    businessUploadTrigger: 'Upload Business Offer',
+    businessSheetTitle: 'Business Offers · CloudKit',
+    businessSignedInAs: 'Signed in as partner',
+    manageBusinessOffers: 'Your published offers',
+    uploadOfferBtn: 'Publish Offer to CloudKit',
+    offerUploadedToast: 'Business offer published!',
+    openFullPortal: 'Open Full Portal',
     portalTrigger: 'Partner & Admin Portal',
     portalTitle: 'Blob Web Portal',
     portalSubtitle: 'Partner reward management and waste zone administration.',

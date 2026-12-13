@@ -1,14 +1,34 @@
 import React, { useMemo, useState } from 'react';
-import { Bike, CheckCircle2, Coffee, Leaf, ShoppingBag, Ticket } from 'lucide-react';
-import { Button, SegmentedControl, Sheet } from 'glisse';
+import {
+  Bike,
+  Building2,
+  CheckCircle2,
+  Cloud,
+  Coffee,
+  Leaf,
+  LogOut,
+  Plus,
+  ShoppingBag,
+  Ticket,
+  Trash2,
+} from 'lucide-react';
+import { Button, Input, SegmentedControl, Select, Sheet } from 'glisse';
 import { copy, GREEN } from '../copy';
 import type {
   Language,
+  PartnerAccount,
+  PartnerCategory,
+  PortalSession,
   Reward,
   RewardCategory,
   RewardRedemption,
   ThemeColors,
 } from '../types';
+import {
+  DEMO_PARTNER_EMAIL,
+  hashPassword,
+  verifyPartnerCredentials,
+} from '../services/cloudkit';
 import { StarCircleIcon } from './BlobIcons';
 
 type Props = {
@@ -21,6 +41,14 @@ type Props = {
   rewards: Reward[];
   redemptions: RewardRedemption[];
   onRedeem: (reward: Reward) => Promise<RewardRedemption>;
+  partners: PartnerAccount[];
+  portalSession: PortalSession | null;
+  onAuthenticatedPartner: (session: PortalSession) => void;
+  onRegisterPartner: (partner: PartnerAccount) => Promise<void>;
+  onPartnerSignOut: () => void;
+  onCreateOffer: (offer: Omit<Reward, 'id' | 'redemptionCount' | 'createdAt'>) => Promise<void>;
+  onDeleteOffer: (rewardId: string) => Promise<void>;
+  onOpenFullPortal?: () => void;
 };
 
 function CategoryIcon({ category, color }: { category: RewardCategory; color: string }) {
@@ -46,12 +74,40 @@ export function RewardsView({
   rewards,
   redemptions,
   onRedeem,
+  partners,
+  portalSession,
+  onAuthenticatedPartner,
+  onRegisterPartner,
+  onPartnerSignOut,
+  onCreateOffer,
+  onDeleteOffer,
+  onOpenFullPortal,
 }: Props) {
   const t = copy[language];
   const [segment, setSegment] = useState<'available' | 'vouchers'>('available');
   const [selectedReward, setSelectedReward] = useState<Reward | null>(null);
   const [redeemState, setRedeemState] = useState<'confirm' | 'loading' | 'success'>('confirm');
   const [createdVoucher, setCreatedVoucher] = useState<RewardRedemption | null>(null);
+
+  // Business Offer Upload Sheet state (CloudKit BusinessPartner + BusinessOffer routes)
+  const [businessSheetOpen, setBusinessSheetOpen] = useState(false);
+  const [partnerAuthMode, setPartnerAuthMode] = useState<'signin' | 'signup'>('signin');
+  const [partnerEmail, setPartnerEmail] = useState('');
+  const [partnerPassword, setPartnerPassword] = useState('');
+  const [businessName, setBusinessName] = useState('');
+  const [partnerCity, setPartnerCity] = useState('Bucharest');
+  const [partnerCategory, setPartnerCategory] = useState<PartnerCategory>('cafe');
+  const [partnerAuthError, setPartnerAuthError] = useState<string | null>(null);
+  const [partnerAuthLoading, setPartnerAuthLoading] = useState(false);
+
+  // Offer Creation Fields
+  const [offerTitle, setOfferTitle] = useState('');
+  const [offerDesc, setOfferDesc] = useState('');
+  const [offerPoints, setOfferPoints] = useState('25');
+  const [offerStock, setOfferStock] = useState('');
+  const [offerCategory, setOfferCategory] = useState<RewardCategory>('food');
+  const [offerUploading, setOfferUploading] = useState(false);
+  const [offerSuccess, setOfferSuccess] = useState(false);
 
   const activeRewards = useMemo(
     () =>
@@ -60,6 +116,16 @@ export function RewardsView({
       ),
     [rewards]
   );
+
+  const activePartner = useMemo(() => {
+    if (portalSession?.role !== 'partner' || !portalSession.partnerId) return null;
+    return partners.find((p) => p.id === portalSession.partnerId) ?? null;
+  }, [portalSession, partners]);
+
+  const partnerOffers = useMemo(() => {
+    if (portalSession?.role !== 'partner' || !portalSession.partnerId) return [];
+    return rewards.filter((r) => r.partnerId === portalSession.partnerId);
+  }, [rewards, portalSession]);
 
   const openConfirmSheet = (reward: Reward) => {
     setSelectedReward(reward);
@@ -85,17 +151,144 @@ export function RewardsView({
     setCreatedVoucher(null);
   };
 
+  const handlePartnerAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPartnerAuthError(null);
+    const cleanEmail = partnerEmail.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setPartnerAuthError(t.invalidCredentials);
+      return;
+    }
+
+    if (partnerAuthMode === 'signup') {
+      if (businessName.trim().length < 2) {
+        setPartnerAuthError(t.nameShort);
+        return;
+      }
+      if (partnerPassword.length < 6) {
+        setPartnerAuthError(t.passwordShort);
+        return;
+      }
+      if (partners.some((p) => p.email.toLowerCase() === cleanEmail)) {
+        setPartnerAuthError(t.emailExists);
+        return;
+      }
+
+      setPartnerAuthLoading(true);
+      try {
+        const pwHash = await hashPassword(partnerPassword);
+        const newPartner: PartnerAccount = {
+          id: `partner-${Date.now()}`,
+          businessName: businessName.trim(),
+          email: cleanEmail,
+          passwordHash: pwHash,
+          category: partnerCategory,
+          city: partnerCity.trim() || 'Bucharest',
+          status: 'active',
+          createdAt: Date.now(),
+        };
+        await onRegisterPartner(newPartner);
+        onAuthenticatedPartner({
+          role: 'partner',
+          email: newPartner.email,
+          name: newPartner.businessName,
+          partnerId: newPartner.id,
+        });
+      } finally {
+        setPartnerAuthLoading(false);
+      }
+      return;
+    }
+
+    setPartnerAuthLoading(true);
+    try {
+      const match = await verifyPartnerCredentials(cleanEmail, partnerPassword, partners);
+      if (!match) {
+        setPartnerAuthError(t.invalidCredentials);
+        return;
+      }
+      if (match.status === 'suspended') {
+        setPartnerAuthError(t.accountSuspended);
+        return;
+      }
+      onAuthenticatedPartner({
+        role: 'partner',
+        email: match.email,
+        name: match.businessName,
+        partnerId: match.id,
+      });
+    } finally {
+      setPartnerAuthLoading(false);
+    }
+  };
+
+  const handleUploadOffer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (portalSession?.role !== 'partner' || !portalSession.partnerId) return;
+    if (!offerTitle.trim()) return;
+
+    const cost = Math.max(5, Number.parseInt(offerPoints, 10) || 25);
+    const parsedStock = offerStock.trim()
+      ? Math.max(1, Number.parseInt(offerStock, 10) || 1)
+      : undefined;
+
+    setOfferUploading(true);
+    setOfferSuccess(false);
+    try {
+      await onCreateOffer({
+        partnerId: portalSession.partnerId,
+        partnerName: activePartner?.businessName || portalSession.name,
+        title: offerTitle.trim(),
+        description:
+          offerDesc.trim() ||
+          (language === 'ro' ? 'Disponibil în locația partenerului.' : 'Redeemable at partner location.'),
+        pointsCost: cost,
+        stockLimit: parsedStock,
+        category: offerCategory,
+        active: true,
+      });
+      setOfferTitle('');
+      setOfferDesc('');
+      setOfferPoints('25');
+      setOfferStock('');
+      setOfferSuccess(true);
+    } finally {
+      setOfferUploading(false);
+    }
+  };
+
+  const cardSurface = isDark ? '#2C2C2E' : '#FFFFFF';
+
   return (
     <div
       className="tab-enter blob-scroll-pad flex flex-col gap-[20px] px-[20px]"
       style={{ paddingTop: 'calc(16px + env(safe-area-inset-top, 0px))' }}
     >
-      <h1
-        className="text-[34px] leading-[1.15] font-bold tracking-[-0.8px]"
-        style={{ color: colors.text }}
-      >
-        {t.rewardsTitle}
-      </h1>
+      {/* Header with Business Offer Upload Trigger */}
+      <div className="flex items-center justify-between gap-[10px]">
+        <h1
+          className="text-[34px] leading-[1.15] font-bold tracking-[-0.8px]"
+          style={{ color: colors.text }}
+        >
+          {t.rewardsTitle}
+        </h1>
+
+        <Button
+          type="button"
+          variant="glass"
+          size="sm"
+          tint={GREEN}
+          icon={<Building2 size={14} />}
+          onClick={() => {
+            setOfferSuccess(false);
+            setPartnerAuthError(null);
+            setBusinessSheetOpen(true);
+          }}
+          className="shrink-0 whitespace-nowrap"
+        >
+          {t.businessUploadTrigger}
+        </Button>
+      </div>
 
       {/* Eco Balance Hero Card */}
       <div
@@ -321,7 +514,7 @@ export function RewardsView({
               <div
                 className="flex items-center gap-[12px] rounded-[20px] p-[14px] shadow-[0_2px_10px_rgba(0,0,0,0.045)]"
                 style={{
-                  backgroundColor: isDark ? '#2C2C2E' : '#FFFFFF',
+                  backgroundColor: cardSurface,
                 }}
               >
                 <div
@@ -343,7 +536,7 @@ export function RewardsView({
               <div
                 className="flex flex-col gap-[10px] rounded-[20px] p-[14px] shadow-[0_2px_10px_rgba(0,0,0,0.045)]"
                 style={{
-                  backgroundColor: isDark ? '#2C2C2E' : '#FFFFFF',
+                  backgroundColor: cardSurface,
                 }}
               >
                 <div className="flex items-center justify-between text-[14px]">
@@ -413,7 +606,7 @@ export function RewardsView({
             <div
               className="w-full rounded-[18px] px-[16px] py-[14px] shadow-[0_2px_10px_rgba(0,0,0,0.045)]"
               style={{
-                backgroundColor: isDark ? '#2C2C2E' : '#FFFFFF',
+                backgroundColor: cardSurface,
               }}
             >
               <div className="text-[11.5px] uppercase tracking-[0.8px]" style={{ color: colors.secondary }}>
@@ -453,6 +646,286 @@ export function RewardsView({
             </div>
           </div>
         )}
+      </Sheet>
+
+      {/* Business Offer Upload Sheet (CloudKit BusinessPartner & BusinessOffer routes) */}
+      <Sheet
+        open={businessSheetOpen}
+        onOpenChange={setBusinessSheetOpen}
+        handle
+        closeButton
+        title={t.businessSheetTitle}
+      >
+        <div className="flex flex-col gap-[14px] pb-[10px]">
+          {portalSession?.role !== 'partner' ? (
+            <form onSubmit={handlePartnerAuthSubmit} className="flex flex-col gap-[12px]">
+              <SegmentedControl
+                size="md"
+                className="blob-full-segmented"
+                value={partnerAuthMode}
+                onValueChange={(v) => {
+                  setPartnerAuthMode(v as 'signin' | 'signup');
+                  setPartnerAuthError(null);
+                }}
+                items={[
+                  { value: 'signin', label: t.signIn },
+                  { value: 'signup', label: t.signUp },
+                ]}
+              />
+
+              <div
+                className="flex flex-col gap-[10px] rounded-[18px] p-[14px]"
+                style={{ backgroundColor: cardSurface }}
+              >
+                {partnerAuthMode === 'signup' && (
+                  <>
+                    <Input
+                      size="md"
+                      value={businessName}
+                      onValueChange={setBusinessName}
+                      placeholder={t.businessName}
+                      maxLength={48}
+                      style={{ maxWidth: '100%' }}
+                    />
+                    <div className="grid grid-cols-2 gap-[8px]">
+                      <Select
+                        size="md"
+                        value={partnerCategory}
+                        onValueChange={(v) => setPartnerCategory(v as PartnerCategory)}
+                        items={[
+                          { value: 'cafe', label: 'Cafe & Food' },
+                          { value: 'mobility', label: 'Mobility' },
+                          { value: 'retail', label: 'Zero-Waste' },
+                          { value: 'wellness', label: 'Wellness' },
+                          { value: 'services', label: 'Services' },
+                        ]}
+                        style={{ width: '100%' }}
+                      />
+                      <Input
+                        size="md"
+                        value={partnerCity}
+                        onValueChange={setPartnerCity}
+                        placeholder={t.city}
+                        maxLength={32}
+                        style={{ maxWidth: '100%' }}
+                      />
+                    </div>
+                  </>
+                )}
+
+                <Input
+                  size="md"
+                  type="email"
+                  value={partnerEmail}
+                  onValueChange={setPartnerEmail}
+                  placeholder={DEMO_PARTNER_EMAIL}
+                  style={{ maxWidth: '100%' }}
+                />
+                <Input
+                  size="md"
+                  type="password"
+                  value={partnerPassword}
+                  onValueChange={setPartnerPassword}
+                  placeholder={t.password}
+                  style={{ maxWidth: '100%' }}
+                />
+
+                {partnerAuthMode === 'signin' && (
+                  <div className="flex items-center justify-between text-[12px]" style={{ color: colors.secondary }}>
+                    <span>{DEMO_PARTNER_EMAIL} · partner123</span>
+                    <button
+                      type="button"
+                      className="font-semibold hover:underline"
+                      style={{ color: GREEN }}
+                      onClick={() => {
+                        setPartnerEmail(DEMO_PARTNER_EMAIL);
+                        setPartnerPassword('partner123');
+                        setPartnerAuthError(null);
+                      }}
+                    >
+                      {t.demoPartnerFill}
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {partnerAuthError && (
+                <p className="text-[13px] font-medium text-[#FF3B30]">{partnerAuthError}</p>
+              )}
+
+              <Button
+                type="submit"
+                variant="filled"
+                tint={GREEN}
+                size="lg"
+                loading={partnerAuthLoading}
+                className="w-full !h-[48px] font-semibold"
+              >
+                {partnerAuthMode === 'signup' ? t.createPartnerAccount : t.signInPartner}
+              </Button>
+            </form>
+          ) : (
+            <div className="flex flex-col gap-[14px]">
+              {/* Signed-in Partner Strip */}
+              <div
+                className="flex items-center justify-between gap-[10px] rounded-[18px] px-[14px] py-[11px]"
+                style={{ backgroundColor: cardSurface }}
+              >
+                <div className="min-w-0">
+                  <div className="text-[11.5px]" style={{ color: colors.secondary }}>
+                    {t.businessSignedInAs}
+                  </div>
+                  <div className="truncate text-[15px] font-bold" style={{ color: colors.text }}>
+                    {activePartner?.businessName || portalSession.name}
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  variant="glass"
+                  size="sm"
+                  icon={<LogOut size={13} />}
+                  onClick={onPartnerSignOut}
+                >
+                  {t.signOut}
+                </Button>
+              </div>
+
+              {/* Upload Business Offer to CloudKit Form */}
+              <form
+                onSubmit={handleUploadOffer}
+                className="flex flex-col gap-[10px] rounded-[18px] p-[14px]"
+                style={{ backgroundColor: cardSurface }}
+              >
+                <div className="flex items-center gap-[7px]">
+                  <Cloud size={15} color={GREEN} />
+                  <span className="text-[13.5px] font-semibold" style={{ color: colors.text }}>
+                    {t.createReward}
+                  </span>
+                </div>
+
+                <Input
+                  size="md"
+                  value={offerTitle}
+                  onValueChange={setOfferTitle}
+                  placeholder={t.rewardTitle}
+                  maxLength={60}
+                  required
+                  style={{ maxWidth: '100%' }}
+                />
+
+                <Input
+                  size="md"
+                  value={offerDesc}
+                  onValueChange={setOfferDesc}
+                  placeholder={t.rewardDescription}
+                  maxLength={120}
+                  style={{ maxWidth: '100%' }}
+                />
+
+                <div className="grid grid-cols-3 gap-[8px]">
+                  <Input
+                    size="md"
+                    type="number"
+                    min={5}
+                    max={10000}
+                    value={offerPoints}
+                    onValueChange={setOfferPoints}
+                    placeholder={t.pointsCost}
+                    style={{ maxWidth: '100%' }}
+                  />
+                  <Input
+                    size="md"
+                    type="number"
+                    min={1}
+                    value={offerStock}
+                    onValueChange={setOfferStock}
+                    placeholder="Stoc (∞)"
+                    style={{ maxWidth: '100%' }}
+                  />
+                  <Select
+                    size="md"
+                    value={offerCategory}
+                    onValueChange={(v) => setOfferCategory(v as RewardCategory)}
+                    items={[
+                      { value: 'food', label: 'Food' },
+                      { value: 'mobility', label: 'Mobility' },
+                      { value: 'shopping', label: 'Retail' },
+                      { value: 'eco', label: 'Eco' },
+                    ]}
+                    style={{ width: '100%' }}
+                  />
+                </div>
+
+                {offerSuccess && (
+                  <div className="flex items-center gap-[6px] text-[12.5px] font-semibold" style={{ color: GREEN }}>
+                    <CheckCircle2 size={14} />
+                    <span>{t.offerUploadedToast}</span>
+                  </div>
+                )}
+
+                <Button
+                  type="submit"
+                  variant="filled"
+                  tint={GREEN}
+                  size="lg"
+                  icon={<Plus size={16} />}
+                  loading={offerUploading}
+                  className="mt-[2px] w-full !h-[46px] font-semibold"
+                >
+                  {t.uploadOfferBtn}
+                </Button>
+              </form>
+
+              {/* Partner's Active Uploaded Offers */}
+              {partnerOffers.length > 0 && (
+                <div className="flex flex-col gap-[8px]">
+                  <div className="px-[4px] text-[12px] font-semibold uppercase tracking-[0.4px]" style={{ color: colors.secondary }}>
+                    {t.manageBusinessOffers} ({partnerOffers.length})
+                  </div>
+                  {partnerOffers.map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex items-center justify-between gap-[10px] rounded-[16px] px-[13px] py-[10px]"
+                      style={{ backgroundColor: cardSurface }}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[14px] font-semibold" style={{ color: colors.text }}>
+                          {item.title}
+                        </div>
+                        <div className="text-[12px]" style={{ color: colors.secondary }}>
+                          {item.pointsCost} {t.pts} · {item.redemptionCount} {t.spentLabel}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void onDeleteOffer(item.id)}
+                        aria-label={t.deleteReward}
+                        className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full text-[#FF3B30] hover:bg-black/5"
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {onOpenFullPortal && (
+                <Button
+                  type="button"
+                  variant="glass"
+                  size="md"
+                  onClick={() => {
+                    setBusinessSheetOpen(false);
+                    onOpenFullPortal();
+                  }}
+                  className="w-full"
+                >
+                  {t.openFullPortal}
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
       </Sheet>
     </div>
   );

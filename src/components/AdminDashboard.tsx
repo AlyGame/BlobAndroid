@@ -788,7 +788,7 @@ export function AdminDashboard({
                     size="lg"
                     value={containerId}
                     onValueChange={setContainerId}
-                    placeholder="iCloud.com.example.blob"
+                    placeholder="iCloud.com.sebastian.blob"
                     style={{ maxWidth: '100%' }}
                   />
                   <Input

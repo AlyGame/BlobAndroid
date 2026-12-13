@@ -24,20 +24,24 @@ import type {
 import {
   clearAllBlobStorage,
   clearPortalSession,
-  createDemoUserReports,
-  deleteReportFromCloudKit,
-  deleteRewardFromCloudKit,
+  deleteBusinessOfferFromCloudKit,
+  deletePartnerFromCloudKit,
   DEMO_PROFILE_DEFAULTS,
-  fetchCommunityReportsFromCloudKit,
-  fetchRewardsFromCloudKit,
-  hashPassword,
+  fetchBusinessOffersFromCloudKit,
+  fetchOfferRedemptionsFromCloudKit,
+  fetchPartnersFromCloudKit,
+  loadBonusPoints,
   loadCloudKitConfig,
   loadPartnersFromStorage,
   loadPersistedState,
   loadPortalSession,
   loadRedemptionsFromStorage,
   loadRewardsFromStorage,
+  recordReferralRewardInCloudKit,
+  registerUserIdentityInCloudKit,
+  sanitizeUsername,
   saveAppearanceToStorage,
+  saveBonusPoints,
   saveCloudKitConfig,
   saveCommunityReportsToStorage,
   saveLanguageToStorage,
@@ -48,15 +52,18 @@ import {
   saveRedemptionsToStorage,
   saveReportsToStorage,
   saveRewardsToStorage,
-  signOutBlobStorage,
+  saveUserScoreToCloudKit,
+  setAuthenticatedInStorage,
+  signOutSessionOnly,
+  switchAccountStorage,
+  syncOfferRedemptionToCloudKit,
   syncPartnerToCloudKit,
-  syncProfileToCloudKit,
-  syncRedemptionToCloudKit,
-  syncReportToCloudKit,
-  syncRewardToCloudKit,
   testCloudKitConnection,
+  uploadBusinessOfferToCloudKit,
 } from './services/cloudkit';
-import { Onboarding } from './components/Onboarding';
+import { removePasskey } from './services/passkey';
+import { Onboarding, type OnboardingFinishPayload } from './components/Onboarding';
+import { LoginView } from './components/LoginView';
 import { ScanView } from './components/ScanView';
 import { MapView } from './components/MapView';
 import { RewardsView } from './components/RewardsView';
@@ -143,14 +150,13 @@ export default function App() {
   const initial = loadPersistedState();
 
   const [onboarded, setOnboarded] = useState<boolean>(initial.onboarded);
+  const [authenticated, setAuthenticated] = useState<boolean>(initial.authenticated);
   const [name, setName] = useState<string>(initial.profile?.firstName ?? '');
   const [username, setUsername] = useState<string>(initial.profile?.username ?? '');
-  const [passwordHash, setPasswordHash] = useState<string>(
-    initial.profile?.passwordHash ?? ''
-  );
   const [avatarDataUrl, setAvatarDataUrl] = useState<string | undefined>(
     initial.profile?.avatarDataUrl
   );
+  const [bonusPoints, setBonusPoints] = useState<number>(() => loadBonusPoints());
   const [language, setLanguage] = useState<Language>(initial.language);
   const [reports, setReports] = useState<Report[]>(initial.reports);
   const [communityReports, setCommunityReports] = useState<Report[]>(initial.communityReports);
@@ -223,12 +229,12 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (portalActive || !onboarded || typeof window === 'undefined') return;
+    if (portalActive || !onboarded || !authenticated || typeof window === 'undefined') return;
     const targetHash = `#${tab}`;
     if (window.location.hash !== targetHash) {
       window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${targetHash}`);
     }
-  }, [tab, portalActive, onboarded]);
+  }, [tab, portalActive, onboarded, authenticated]);
 
   const isDark =
     appearance === 'dark' || (appearance === 'automatic' && systemDark);
@@ -244,24 +250,44 @@ export default function App() {
     }
   }, [isDark]);
 
-  // Sync community reports & partner rewards from Apple CloudKit JS when configured
+  // Sync Business Partners, Offers & Redemptions from CloudKit (NO scan/report cloud syncs)
   useEffect(() => {
     if (!cloudKitConfig.enabled) return;
     let cancelled = false;
     setSyncState('connecting');
     Promise.all([
-      fetchCommunityReportsFromCloudKit(cloudKitConfig),
-      fetchRewardsFromCloudKit(cloudKitConfig),
+      fetchPartnersFromCloudKit(cloudKitConfig),
+      fetchBusinessOffersFromCloudKit(cloudKitConfig),
+      fetchOfferRedemptionsFromCloudKit(cloudKitConfig),
     ])
-      .then(([fetchedReports, fetchedRewards]) => {
+      .then(([fetchedPartners, fetchedOffers, fetchedRedemptions]) => {
         if (cancelled) return;
-        if (fetchedReports.length > 0) {
-          setCommunityReports(fetchedReports);
-          saveCommunityReportsToStorage(fetchedReports);
+        if (fetchedPartners.length > 0) {
+          setPartners((prev) => {
+            const byId = new Map(prev.map((p) => [p.id, p]));
+            for (const p of fetchedPartners) byId.set(p.id, p);
+            const merged = Array.from(byId.values()).sort((a, b) => b.createdAt - a.createdAt);
+            savePartnersToStorage(merged);
+            return merged;
+          });
         }
-        if (fetchedRewards.length > 0) {
-          setRewards(fetchedRewards);
-          saveRewardsToStorage(fetchedRewards);
+        if (fetchedOffers.length > 0) {
+          setRewards((prev) => {
+            const byId = new Map(prev.map((r) => [r.id, r]));
+            for (const r of fetchedOffers) byId.set(r.id, r);
+            const merged = Array.from(byId.values()).sort((a, b) => b.createdAt - a.createdAt);
+            saveRewardsToStorage(merged);
+            return merged;
+          });
+        }
+        if (fetchedRedemptions.length > 0) {
+          setRedemptions((prev) => {
+            const byId = new Map(prev.map((r) => [r.id, r]));
+            for (const r of fetchedRedemptions) byId.set(r.id, r);
+            const merged = Array.from(byId.values()).sort((a, b) => b.redeemedAt - a.redeemedAt);
+            saveRedemptionsToStorage(merged);
+            return merged;
+          });
         }
         setSyncState('synced');
       })
@@ -315,7 +341,7 @@ export default function App() {
   };
 
   const activeUsername = username || DEMO_PROFILE_DEFAULTS.username;
-  const earnedPoints = reports.length * 10;
+  const earnedPoints = reports.length * 10 + bonusPoints;
   const userRedemptions = useMemo(
     () => redemptions.filter((r) => r.username === activeUsername),
     [redemptions, activeUsername]
@@ -340,41 +366,60 @@ export default function App() {
     return Array.from(byId.values()).sort((a, b) => b.timestamp - a.timestamp);
   }, [reports, communityReports]);
 
-  const finishOnboarding = async (rawPassword: string, includeDemoData: boolean) => {
-    const cleanName = name.trim() || DEMO_PROFILE_DEFAULTS.firstName;
+  const finishOnboarding = async (payload: OnboardingFinishPayload) => {
+    const cleanName = payload.firstName.trim() || DEMO_PROFILE_DEFAULTS.firstName;
     const cleanUser =
-      username.trim().toLowerCase().replace(/^@/, '') || DEMO_PROFILE_DEFAULTS.username;
-    const hash = await hashPassword(rawPassword || 'demo-blob');
+      sanitizeUsername(payload.username) || DEMO_PROFILE_DEFAULTS.username;
+
+    let nextBonusPoints = bonusPoints;
+    if (payload.isLoginRecovery && payload.recoveredPoints !== undefined) {
+      const scanPts = reports.length * 10;
+      nextBonusPoints = Math.max(bonusPoints, payload.recoveredPoints - scanPts);
+      setBonusPoints(nextBonusPoints);
+      saveBonusPoints(nextBonusPoints);
+    } else if (payload.referralCode && payload.referralCode !== cleanUser) {
+      nextBonusPoints = bonusPoints + 5;
+      setBonusPoints(nextBonusPoints);
+      saveBonusPoints(nextBonusPoints);
+    }
 
     const profile = {
       firstName: cleanName,
       username: cleanUser,
-      passwordHash: hash,
       avatarDataUrl,
       language,
+      referredBy: payload.referralCode,
+      bonusPoints: nextBonusPoints,
       createdAt: Date.now(),
     };
-
-    if (includeDemoData && reports.length === 0) {
-      const seeded = createDemoUserReports(language, cleanUser);
-      setReports(seeded);
-      saveReportsToStorage(seeded);
-    } else if (!includeDemoData && reports.every((r) => r.id.startsWith('demo-user-'))) {
-      setReports([]);
-      saveReportsToStorage([]);
-    }
 
     saveProfileToStorage(profile);
     setName(cleanName);
     setUsername(cleanUser);
-    setPasswordHash(hash);
     setOnboarded(true);
+    setAuthenticated(true);
 
     if (cloudKitConfig.enabled) {
       setSyncState('connecting');
-      syncProfileToCloudKit(cloudKitConfig, profile)
-        .then(() => setSyncState('synced'))
-        .catch(() => setSyncState('error'));
+      try {
+        const totalScore = Math.max(0, reports.length * 10 + nextBonusPoints - spentPoints);
+        await registerUserIdentityInCloudKit(cloudKitConfig, {
+          username: cleanUser,
+          displayName: cleanName,
+          referredBy: payload.referralCode,
+          score: totalScore,
+        });
+        if (payload.referralCode && payload.referralCode !== cleanUser) {
+          await recordReferralRewardInCloudKit(
+            cloudKitConfig,
+            cleanUser,
+            payload.referralCode
+          );
+        }
+        setSyncState('synced');
+      } catch {
+        setSyncState('error');
+      }
     }
   };
 
@@ -383,13 +428,14 @@ export default function App() {
     saveProfileToStorage({
       firstName: name,
       username,
-      passwordHash,
       avatarDataUrl: dataUrl,
       language,
+      bonusPoints,
       createdAt: Date.now(),
     });
   };
 
+  // Scans stay strictly local on-device; only user score syncs to CloudKit UserIdentity
   const handleSaveReport = async (payload: {
     score: number;
     category: WasteCategory;
@@ -410,7 +456,7 @@ export default function App() {
       category: payload.category,
       status: 'reported',
       photoDataUrl: payload.photoDataUrl,
-      ownerUsername: username || 'blob',
+      ownerUsername: activeUsername,
     };
 
     const updated = [newReport, ...reports];
@@ -418,17 +464,11 @@ export default function App() {
     saveReportsToStorage(updated);
     setPendingCapture(null);
 
+    const nextAvailable = Math.max(0, updated.length * 10 + bonusPoints - spentPoints);
     if (cloudKitConfig.enabled) {
       setSyncState('connecting');
       try {
-        const recName = await syncReportToCloudKit(cloudKitConfig, newReport);
-        if (recName) {
-          const withRecord = updated.map((r) =>
-            r.id === newReport.id ? { ...r, cloudKitRecordName: recName } : r
-          );
-          setReports(withRecord);
-          saveReportsToStorage(withRecord);
-        }
+        await saveUserScoreToCloudKit(cloudKitConfig, activeUsername, nextAvailable);
         setSyncState('synced');
         showAlert('Blob', t.savedCloudKit);
         return;
@@ -480,7 +520,7 @@ export default function App() {
     if (cloudKitConfig.enabled) {
       setSyncState('connecting');
       try {
-        const recName = await syncRedemptionToCloudKit(cloudKitConfig, voucher);
+        const recName = await syncOfferRedemptionToCloudKit(cloudKitConfig, voucher);
         if (recName) {
           const withRec = nextRedemptions.map((item) =>
             item.id === voucher.id ? { ...item, cloudKitRecordName: recName } : item
@@ -488,7 +528,12 @@ export default function App() {
           setRedemptions(withRec);
           saveRedemptionsToStorage(withRec);
         }
-        await syncRewardToCloudKit(cloudKitConfig, updatedReward);
+        await uploadBusinessOfferToCloudKit(cloudKitConfig, updatedReward);
+        await saveUserScoreToCloudKit(
+          cloudKitConfig,
+          activeUsername,
+          Math.max(0, availablePoints - reward.pointsCost)
+        );
         setSyncState('synced');
       } catch {
         setSyncState('error');
@@ -498,7 +543,7 @@ export default function App() {
     return voucher;
   };
 
-  // --- Portal & Role Management Handlers ---
+  // --- Portal & Business Partner CloudKit Route Handlers ---
 
   const handlePortalAuthenticated = (session: PortalSession) => {
     setPortalSession(session);
@@ -549,7 +594,7 @@ export default function App() {
     if (cloudKitConfig.enabled) {
       setSyncState('connecting');
       try {
-        const recName = await syncRewardToCloudKit(cloudKitConfig, created);
+        const recName = await uploadBusinessOfferToCloudKit(cloudKitConfig, created);
         if (recName) {
           const withRec = next.map((r) =>
             r.id === created.id ? { ...r, cloudKitRecordName: recName } : r
@@ -572,7 +617,7 @@ export default function App() {
     if (cloudKitConfig.enabled) {
       setSyncState('connecting');
       try {
-        await syncRewardToCloudKit(cloudKitConfig, updated);
+        await uploadBusinessOfferToCloudKit(cloudKitConfig, updated);
         setSyncState('synced');
       } catch {
         setSyncState('error');
@@ -589,7 +634,7 @@ export default function App() {
     if (cloudKitConfig.enabled && target?.cloudKitRecordName) {
       setSyncState('connecting');
       try {
-        await deleteRewardFromCloudKit(cloudKitConfig, target.cloudKitRecordName);
+        await deleteBusinessOfferFromCloudKit(cloudKitConfig, target.cloudKitRecordName);
         setSyncState('synced');
       } catch {
         setSyncState('error');
@@ -597,6 +642,7 @@ export default function App() {
     }
   };
 
+  // Local-only Admin Zone updates (scans are never stored in CloudKit)
   const handleUpdateReportStatus = async (reportId: string, status: ReportStatus) => {
     const now = Date.now();
     const applyUpdate = (list: Report[]) =>
@@ -611,36 +657,19 @@ export default function App() {
           : r
       );
 
-    let updatedTarget: Report | undefined;
     if (reports.some((r) => r.id === reportId)) {
       const nextReports = applyUpdate(reports);
       setReports(nextReports);
       saveReportsToStorage(nextReports);
-      updatedTarget = nextReports.find((r) => r.id === reportId);
     }
     if (communityReports.some((r) => r.id === reportId)) {
       const nextCommunity = applyUpdate(communityReports);
       setCommunityReports(nextCommunity);
       saveCommunityReportsToStorage(nextCommunity);
-      updatedTarget = nextCommunity.find((r) => r.id === reportId) || updatedTarget;
-    }
-
-    if (cloudKitConfig.enabled && updatedTarget) {
-      setSyncState('connecting');
-      try {
-        await syncReportToCloudKit(cloudKitConfig, updatedTarget);
-        setSyncState('synced');
-      } catch {
-        setSyncState('error');
-      }
     }
   };
 
   const handleDeleteReportAdmin = async (reportId: string) => {
-    const target =
-      reports.find((r) => r.id === reportId) ||
-      communityReports.find((r) => r.id === reportId);
-
     if (reports.some((r) => r.id === reportId)) {
       const nextReports = reports.filter((r) => r.id !== reportId);
       setReports(nextReports);
@@ -650,16 +679,6 @@ export default function App() {
       const nextCommunity = communityReports.filter((r) => r.id !== reportId);
       setCommunityReports(nextCommunity);
       saveCommunityReportsToStorage(nextCommunity);
-    }
-
-    if (cloudKitConfig.enabled && target?.cloudKitRecordName) {
-      setSyncState('connecting');
-      try {
-        await deleteReportFromCloudKit(cloudKitConfig, target.cloudKitRecordName);
-        setSyncState('synced');
-      } catch {
-        setSyncState('error');
-      }
     }
   };
 
@@ -681,6 +700,9 @@ export default function App() {
   };
 
   const handleDeletePartner = async (partnerId: string) => {
+    const targetPartner = partners.find((p) => p.id === partnerId);
+    const partnerOffers = rewards.filter((r) => r.partnerId === partnerId);
+
     const nextPartners = partners.filter((p) => p.id !== partnerId);
     setPartners(nextPartners);
     savePartnersToStorage(nextPartners);
@@ -688,6 +710,23 @@ export default function App() {
     const nextRewards = rewards.filter((r) => r.partnerId !== partnerId);
     setRewards(nextRewards);
     saveRewardsToStorage(nextRewards);
+
+    if (cloudKitConfig.enabled) {
+      setSyncState('connecting');
+      try {
+        if (targetPartner?.cloudKitRecordName) {
+          await deletePartnerFromCloudKit(cloudKitConfig, targetPartner.cloudKitRecordName);
+        }
+        for (const offer of partnerOffers) {
+          if (offer.cloudKitRecordName) {
+            await deleteBusinessOfferFromCloudKit(cloudKitConfig, offer.cloudKitRecordName);
+          }
+        }
+        setSyncState('synced');
+      } catch {
+        setSyncState('error');
+      }
+    }
   };
 
   const handleToggleRewardActive = async (reward: Reward) => {
@@ -708,17 +747,12 @@ export default function App() {
     const result = await testCloudKitConnection(cfg);
     if (result.ok) {
       setSyncState('synced');
-      if (onboarded) {
-        await syncProfileToCloudKit(cfg, {
-          firstName: name,
+      if (onboarded && username) {
+        await registerUserIdentityInCloudKit(cfg, {
           username,
-          passwordHash,
-          language,
-          createdAt: Date.now(),
+          displayName: name || username,
+          score: availablePoints,
         }).catch(() => {});
-        for (const rep of reports.slice(0, 10)) {
-          await syncReportToCloudKit(cfg, rep).catch(() => {});
-        }
       }
       setActiveSheet(null);
       showAlert('Blob', t.cloudkitConnected);
@@ -732,19 +766,35 @@ export default function App() {
     if (!cloudKitConfig.enabled) return;
     setSyncState('connecting');
     try {
-      for (const rep of reports.slice(0, 10)) {
-        await syncReportToCloudKit(cloudKitConfig, rep);
+      if (onboarded && username) {
+        await registerUserIdentityInCloudKit(cloudKitConfig, {
+          username,
+          displayName: name || username,
+          score: availablePoints,
+        });
       }
-      for (const partner of partners.slice(0, 10)) {
+      for (const partner of partners.slice(0, 15)) {
         await syncPartnerToCloudKit(cloudKitConfig, partner);
       }
-      for (const reward of rewards.slice(0, 20)) {
-        await syncRewardToCloudKit(cloudKitConfig, reward);
+      for (const reward of rewards.slice(0, 30)) {
+        await uploadBusinessOfferToCloudKit(cloudKitConfig, reward);
       }
-      const community = await fetchCommunityReportsFromCloudKit(cloudKitConfig);
-      if (community.length > 0) {
-        setCommunityReports(community);
-        saveCommunityReportsToStorage(community);
+      const [fetchedPartners, fetchedOffers, fetchedRedemptions] = await Promise.all([
+        fetchPartnersFromCloudKit(cloudKitConfig),
+        fetchBusinessOffersFromCloudKit(cloudKitConfig),
+        fetchOfferRedemptionsFromCloudKit(cloudKitConfig),
+      ]);
+      if (fetchedPartners.length > 0) {
+        setPartners(fetchedPartners);
+        savePartnersToStorage(fetchedPartners);
+      }
+      if (fetchedOffers.length > 0) {
+        setRewards(fetchedOffers);
+        saveRewardsToStorage(fetchedOffers);
+      }
+      if (fetchedRedemptions.length > 0) {
+        setRedemptions(fetchedRedemptions);
+        saveRedemptionsToStorage(fetchedRedemptions);
       }
       setSyncState('synced');
       showAlert('Blob', t.cloudkitConnected);
@@ -851,9 +901,32 @@ export default function App() {
                 setLanguage(v);
                 saveLanguageToStorage(v);
               }}
+              cloudKitConfig={cloudKitConfig}
               finish={finishOnboarding}
               colors={colors}
               isDark={isDark}
+            />
+          </div>
+        ) : !authenticated ? (
+          <div className="no-scrollbar h-full overflow-y-auto">
+            <LoginView
+              name={name}
+              username={username}
+              language={language}
+              colors={colors}
+              isDark={isDark}
+              onSuccess={() => {
+                setAuthenticatedInStorage(true);
+                setAuthenticated(true);
+              }}
+              onSwitchAccount={() => {
+                switchAccountStorage();
+                removePasskey();
+                setAuthenticated(false);
+                setOnboarded(false);
+                setName('');
+                setUsername('');
+              }}
             />
           </div>
         ) : (
@@ -907,6 +980,14 @@ export default function App() {
                   rewards={visibleUserRewards}
                   redemptions={userRedemptions}
                   onRedeem={handleRedeemReward}
+                  partners={partners}
+                  portalSession={portalSession}
+                  onAuthenticatedPartner={handlePortalAuthenticated}
+                  onRegisterPartner={handleRegisterPartner}
+                  onPartnerSignOut={handlePortalSignOut}
+                  onCreateOffer={handleCreateReward}
+                  onDeleteOffer={handleDeleteReward}
+                  onOpenFullPortal={() => navigatePortal(true)}
                 />
               )}
 
@@ -938,8 +1019,8 @@ export default function App() {
                           label: t.signOut,
                           variant: 'destructive',
                           onPress: () => {
-                            signOutBlobStorage();
-                            setOnboarded(false);
+                            signOutSessionOnly();
+                            setAuthenticated(false);
                             setTab('scan');
                           },
                         },
@@ -957,11 +1038,13 @@ export default function App() {
                           variant: 'destructive',
                           onPress: () => {
                             clearAllBlobStorage();
+                            removePasskey();
+                            setBonusPoints(0);
+                            setAuthenticated(false);
                             setOnboarded(false);
                             setReports([]);
                             setName('');
                             setUsername('');
-                            setPasswordHash('');
                             setAvatarDataUrl(undefined);
                             setTab('scan');
                           },
@@ -1140,11 +1223,13 @@ export default function App() {
                         variant: 'destructive',
                         onPress: () => {
                           clearAllBlobStorage();
+                          removePasskey();
+                          setBonusPoints(0);
+                          setAuthenticated(false);
                           setOnboarded(false);
                           setReports([]);
                           setName('');
                           setUsername('');
-                          setPasswordHash('');
                           setAvatarDataUrl(undefined);
                           setTab('scan');
                         },

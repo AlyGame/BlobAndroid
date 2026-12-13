@@ -17,7 +17,6 @@ export type Report = {
   status?: ReportStatus;
   cleanedAt?: number;
   cleanedBy?: string;
-  cloudKitRecordName?: string;
 };
 
 export type Tab = 'scan' | 'map' | 'rewards' | 'profile';
@@ -40,6 +39,13 @@ export type CloudKitConfig = {
 };
 
 export type CloudSyncState = 'local' | 'connecting' | 'synced' | 'error';
+
+export type UsernameStatus =
+  | { status: 'available' }
+  | { status: 'owned_by_current'; displayName: string }
+  | { status: 'taken' }
+  | { status: 'invalid' }
+  | { status: 'reserved' };
 
 export type ThemeColors = {
   bg: string;
@@ -66,9 +72,13 @@ export type DialogConfig = {
 export type UserProfile = {
   firstName: string;
   username: string;
-  passwordHash: string;
+  passwordHash?: string;
   avatarDataUrl?: string;
   language: Language;
+  referredBy?: string;
+  bonusPoints?: number;
+  deviceUUID?: string;
+  devicePublicKey?: string;
   createdAt: number;
 };
 
