@@ -422,6 +422,7 @@ export function DetailSheets({
                   size="sm"
                   tint={GREEN}
                   icon={<MapPin size={13} />}
+                  className="shrink-0 whitespace-nowrap"
                   onClick={() => {
                     onClose();
                     onViewReportOnMap(r.id);

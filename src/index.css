@@ -222,6 +222,233 @@
   font-weight: 600;
 }
 
+/* Full-width 2-segment control (Portal role/mode & CloudKit environment) */
+.blob-full-segmented.lg-segmented {
+  display: flex;
+  width: 100%;
+  --lg-tabs: 2;
+  --lg-tab-width: calc(100% / var(--lg-tabs, 2));
+  --lg-tab-height: 36px;
+  --lg-segment-track: rgba(118, 118, 128, 0.14);
+  --lg-segment-thumb: #ffffff;
+  --lg-segment-label: #111827;
+}
+
+:is([data-theme="dark"], .dark) .blob-full-segmented.lg-segmented {
+  --lg-segment-track: rgba(255, 255, 255, 0.1);
+  --lg-segment-thumb: rgba(255, 255, 255, 0.22);
+  --lg-segment-label: #ffffff;
+}
+
+.blob-full-segmented.lg-segmented > .lg-tab-bar-glass,
+.blob-full-segmented.lg-segmented > .lg-tab-bar-glass[data-within],
+.blob-full-segmented.lg-segmented > .lg-tab-bar-glass.lg-glass[data-rim] {
+  --lg-rim: none;
+  background-color: var(--lg-segment-track);
+  background-image: none;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.04);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.blob-full-segmented.lg-segmented .lg-segmented-thumb {
+  background: var(--lg-segment-thumb);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), 0 1px 1px rgba(0, 0, 0, 0.06);
+}
+
+.blob-full-segmented.lg-segmented > .lg-tab-labels {
+  width: calc(100% + 2 * var(--lg-room-x));
+  box-sizing: border-box;
+}
+
+.blob-full-segmented.lg-segmented .lg-tab-row {
+  width: 100%;
+}
+
+.blob-full-segmented.lg-segmented :is(.lg-tab, .lg-tab-copy) {
+  flex: 0 0 var(--lg-tab-width);
+  width: var(--lg-tab-width);
+  min-width: 0;
+  padding-inline: 14px;
+  white-space: nowrap;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.blob-full-segmented.lg-segmented :is(.lg-tab, .lg-tab-copy)[data-selected] {
+  font-weight: 600;
+}
+
+.blob-full-segmented.lg-segmented :is(.lg-tab-face, .lg-tab-text) {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-box: normal;
+  line-height: 1.25;
+}
+
+/* Admin 4-segment status filter bar */
+.blob-admin-segmented.lg-segmented {
+  --lg-tab-width: 86px;
+  --lg-tab-height: 30px;
+  --lg-segment-track: rgba(118, 118, 128, 0.13);
+  --lg-segment-thumb: #ffffff;
+  --lg-segment-label: #111827;
+  max-width: 100%;
+}
+
+:is([data-theme="dark"], .dark) .blob-admin-segmented.lg-segmented {
+  --lg-segment-track: rgba(255, 255, 255, 0.1);
+  --lg-segment-thumb: rgba(255, 255, 255, 0.22);
+  --lg-segment-label: #ffffff;
+}
+
+.blob-admin-segmented.lg-segmented > .lg-tab-bar-glass,
+.blob-admin-segmented.lg-segmented > .lg-tab-bar-glass.lg-glass[data-rim] {
+  --lg-rim: none;
+  background-color: var(--lg-segment-track);
+  background-image: none;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+
+.blob-admin-segmented.lg-segmented .lg-segmented-thumb {
+  background: var(--lg-segment-thumb);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+
+.blob-admin-segmented.lg-segmented :is(.lg-tab, .lg-tab-copy) {
+  padding-inline: 8px;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.blob-admin-segmented.lg-segmented :is(.lg-tab, .lg-tab-copy)[data-selected] {
+  font-weight: 600;
+}
+
+.blob-admin-segmented.lg-segmented :is(.lg-tab-face, .lg-tab-text) {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-box: normal;
+  line-height: 1.25;
+}
+
+/* Remove unwanted outer borders, double rims & accidental focus rings on Glisse controls */
+dialog.lg-sheet:focus,
+dialog.lg-dialog:focus,
+.lg-sheet-panel:focus,
+.lg-dialog-card:focus {
+  outline: none;
+}
+
+html:not([data-keyboard-nav="true"]) :is(
+  .lg-button,
+  .lg-tab,
+  .lg-switch,
+  .lg-menu-item,
+  .lg-sidebar-menu-button,
+  .lg-sidebar-menu-sub-button,
+  .lg-sidebar-group-label,
+  .lg-sidebar-group-action,
+  .lg-sidebar-menu-action,
+  .lg-sidebar-menu-disclosure,
+  button.lg-sheet-handle,
+  .lg-slider-thumb,
+  .lg-select select,
+  button,
+  a
+):focus,
+html:not([data-keyboard-nav="true"]) :is(
+  .lg-button,
+  .lg-tab,
+  .lg-switch,
+  .lg-menu-item,
+  .lg-sidebar-menu-button,
+  .lg-sidebar-menu-sub-button,
+  .lg-sidebar-group-label,
+  .lg-sidebar-group-action,
+  .lg-sidebar-menu-action,
+  .lg-sidebar-menu-disclosure,
+  button.lg-sheet-handle,
+  .lg-slider-thumb,
+  .lg-select select,
+  button,
+  a
+):focus-visible {
+  outline: none !important;
+  outline-offset: 0 !important;
+}
+
+.lg-switch {
+  border: 0;
+  box-shadow: none;
+}
+
+.lg-button,
+.lg-button.lg-glass,
+.lg-button.lg-glass[data-rim] {
+  --lg-rim: none;
+  border: 0;
+  background-image: none;
+  box-shadow: none;
+}
+
+.lg-button.lg-glass:not([data-variant="filled"], [data-destructive], [data-tint]) {
+  background-color: rgba(120, 120, 128, 0.11);
+}
+
+:is([data-theme="dark"], .dark) .lg-button.lg-glass:not([data-variant="filled"], [data-destructive], [data-tint]) {
+  background-color: rgba(255, 255, 255, 0.12);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lg-button.lg-glass:not([data-variant="filled"], [data-destructive], [data-tint]):hover {
+    background-color: rgba(120, 120, 128, 0.18);
+  }
+
+  :is([data-theme="dark"], .dark) .lg-button.lg-glass:not([data-variant="filled"], [data-destructive], [data-tint]):hover {
+    background-color: rgba(255, 255, 255, 0.2);
+  }
+}
+
+.lg-button.lg-glass[data-tint]:not([data-variant="filled"], [data-destructive]) {
+  background-color: color-mix(in srgb, var(--lg-tint) 13%, transparent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lg-button.lg-glass[data-tint]:not([data-variant="filled"], [data-destructive]):hover {
+    background-color: color-mix(in srgb, var(--lg-tint) 21%, transparent);
+  }
+}
+
+.lg-button:is([data-variant="filled"], [data-destructive]).lg-glass,
+.lg-button:is([data-variant="filled"], [data-destructive]).lg-glass[data-rim] {
+  --lg-rim: none;
+  background-image: none;
+  box-shadow: none;
+}
+
+/* Admin MapLibre zone markers */
+.blob-map-dot {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 9999px;
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  transition: transform 150ms ease;
+}
+
+.blob-map-dot:hover {
+  transform: scale(1.2);
+}
+
 /* MapLibre & Apple Map Polish */
 .maplibregl-map,
 .blob-apple-map {

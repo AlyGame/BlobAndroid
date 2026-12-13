@@ -71,7 +71,7 @@ import {
 import { PortalAuthView } from './components/PortalAuthView';
 import { PartnerDashboard } from './components/PartnerDashboard';
 import { AdminDashboard } from './components/AdminDashboard';
-import { getAppPlatform } from './utils/platform';
+import { getAppPlatform, isNativeCapacitor } from './utils/platform';
 
 const VALID_TABS: ReadonlySet<Tab> = new Set(['scan', 'map', 'rewards', 'profile']);
 
@@ -83,6 +83,17 @@ function getInitialTab(): Tab {
 
 function isPortalPath(pathname: string): boolean {
   return pathname === '/portal' || pathname.startsWith('/portal/') || pathname === '/login';
+}
+
+function getInitialPortalActive(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (isPortalPath(window.location.pathname)) return true;
+  if (isNativeCapacitor()) return false;
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('mode') === 'mobile' || params.get('app') === '1') return false;
+  const hashTab = window.location.hash.replace(/^#/, '') as Tab;
+  if (VALID_TABS.has(hashTab)) return false;
+  return getAppPlatform() === 'web' && window.innerWidth >= 768;
 }
 
 function getCurrentLocation(language: Language): Promise<{ lat: number; lng: number; text: string }> {
@@ -164,7 +175,7 @@ export default function App() {
     loadPortalSession()
   );
   const [portalActive, setPortalActive] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? isPortalPath(window.location.pathname) : false
+    getInitialPortalActive()
   );
 
   const [systemDark, setSystemDark] = useState<boolean>(() =>
@@ -194,7 +205,7 @@ export default function App() {
 
   useEffect(() => {
     const onPopState = () => {
-      setPortalActive(isPortalPath(window.location.pathname));
+      setPortalActive(getInitialPortalActive());
     };
     const onHashChange = () => {
       const next = window.location.hash.replace(/^#/, '') as Tab;
@@ -265,8 +276,9 @@ export default function App() {
   const navigatePortal = (open: boolean) => {
     setPortalActive(open);
     if (typeof window !== 'undefined') {
-      const target = open ? '/portal' : '/';
-      if (window.location.pathname !== target) {
+      const target = open ? '/portal' : '/?mode=mobile';
+      const current = `${window.location.pathname}${window.location.search}`;
+      if (current !== target) {
         window.history.pushState({}, '', target);
       }
     }

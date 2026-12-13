@@ -176,6 +176,7 @@ export function PortalAuthView({
           size="md"
           icon={<ArrowLeft size={16} />}
           onClick={onBackToApp}
+          className="shrink-0 whitespace-nowrap"
         >
           {t.backToApp}
         </Button>
@@ -232,35 +233,43 @@ export function PortalAuthView({
                 backgroundColor: isDark ? 'rgba(28, 28, 30, 0.88)' : 'rgba(255, 255, 255, 0.88)',
               }}
             >
-              {/* Role SegmentedControl */}
-              <div className="flex flex-col gap-4">
+              {/* Role & Auth Mode SegmentedControls */}
+              <div className="flex flex-col gap-3.5">
                 <SegmentedControl
                   size="lg"
+                  className="blob-full-segmented"
                   value={role}
                   onValueChange={(v) => {
-                    setRole(v as 'partner' | 'admin');
+                    const nextRole = v as 'partner' | 'admin';
+                    if (nextRole === role) return;
+                    setRole(nextRole);
+                    setAuthMode('signin');
+                    setEmail('');
+                    setPassword('');
+                    setShowPassword(false);
                     setError(null);
                   }}
                   items={[
                     { value: 'partner', label: t.partnerRole },
                     { value: 'admin', label: t.adminRole },
                   ]}
-                  style={{ width: '100%', ['--lg-tab-width' as string]: '50%' }}
                 />
 
                 {role === 'partner' && (
                   <SegmentedControl
                     size="md"
+                    className="blob-full-segmented"
                     value={authMode}
                     onValueChange={(v) => {
-                      setAuthMode(v as 'signin' | 'signup');
+                      const nextMode = v as 'signin' | 'signup';
+                      if (nextMode === authMode) return;
+                      setAuthMode(nextMode);
                       setError(null);
                     }}
                     items={[
                       { value: 'signin', label: t.signIn },
                       { value: 'signup', label: t.signUp },
                     ]}
-                    style={{ width: '100%', ['--lg-tab-width' as string]: '50%' }}
                   />
                 )}
               </div>
@@ -351,7 +360,11 @@ export function PortalAuthView({
                     value={password}
                     onValueChange={setPassword}
                     placeholder="••••••••"
-                    autoComplete={authMode === 'signup' ? 'new-password' : 'current-password'}
+                    autoComplete={
+                      role === 'partner' && authMode === 'signup'
+                        ? 'new-password'
+                        : 'current-password'
+                    }
                     trailing={
                       <button
                         type="button"
@@ -390,15 +403,18 @@ export function PortalAuthView({
 
                 {/* Quick Demo Fill Helpers for frictionless testing */}
                 {(role === 'admin' || authMode === 'signin') && (
-                  <div className="mt-1 flex items-center justify-between pt-2 text-[12.5px]" style={{ color: colors.secondary }}>
-                    <span>
+                  <div
+                    className="mt-1 flex flex-wrap items-center justify-between gap-2 pt-2 text-[12.5px]"
+                    style={{ color: colors.secondary }}
+                  >
+                    <span className="truncate">
                       {role === 'admin'
                         ? `${DEMO_ADMIN_EMAIL} · admin123`
                         : `${DEMO_PARTNER_EMAIL} · partner123`}
                     </span>
                     <button
                       type="button"
-                      className="font-semibold hover:underline"
+                      className="shrink-0 whitespace-nowrap font-semibold hover:underline"
                       style={{ color: GREEN }}
                       onClick={() => {
                         setError(null);

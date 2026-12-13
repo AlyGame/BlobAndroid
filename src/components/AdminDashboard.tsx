@@ -325,7 +325,7 @@ export function AdminDashboard({
                 size="sm"
                 icon={<ArrowLeft size={14} />}
                 onClick={onBackToApp}
-                className="w-full justify-start"
+                className="w-full !justify-start whitespace-nowrap"
               >
                 {t.backToApp}
               </Button>
@@ -335,7 +335,7 @@ export function AdminDashboard({
                 size="sm"
                 icon={<LogOut size={14} />}
                 onClick={onSignOut}
-                className="w-full justify-start"
+                className="w-full !justify-start whitespace-nowrap"
               >
                 {t.signOut}
               </Button>
@@ -375,6 +375,7 @@ export function AdminDashboard({
                 loading={syncState === 'connecting'}
                 icon={<RefreshCw size={14} />}
                 onClick={() => void onSyncNow()}
+                className="shrink-0 whitespace-nowrap"
               >
                 {t.cloudkitSyncNow}
               </Button>
@@ -437,23 +438,26 @@ export function AdminDashboard({
                     className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3"
                     style={{ borderColor: colors.border }}
                   >
-                    <SegmentedControl
-                      size="sm"
-                      value={statusFilter}
-                      onValueChange={(v) => setStatusFilter(v as 'all' | ReportStatus)}
-                      items={[
-                        { value: 'all', label: t.allStatuses },
-                        { value: 'reported', label: t.reportedStatus },
-                        { value: 'cleaned', label: t.cleanedStatus },
-                        { value: 'archived', label: t.archivedStatus },
-                      ]}
-                    />
+                    <div className="no-scrollbar max-w-full overflow-x-auto">
+                      <SegmentedControl
+                        size="sm"
+                        className="blob-admin-segmented"
+                        value={statusFilter}
+                        onValueChange={(v) => setStatusFilter(v as 'all' | ReportStatus)}
+                        items={[
+                          { value: 'all', label: t.allStatuses },
+                          { value: 'reported', label: t.reportedStatus },
+                          { value: 'cleaned', label: t.cleanedStatus },
+                          { value: 'archived', label: t.archivedStatus },
+                        ]}
+                      />
+                    </div>
                     <SearchField
                       size="sm"
                       value={search}
                       onValueChange={setSearch}
                       placeholder={language === 'ro' ? 'Caută zonă...' : 'Search zone...'}
-                      style={{ maxWidth: 210 }}
+                      className="w-full sm:!w-[210px] shrink-0"
                     />
                   </div>
 
@@ -538,6 +542,7 @@ export function AdminDashboard({
                                   tint={GREEN}
                                   size="sm"
                                   icon={<CheckCircle2 size={13} />}
+                                  className="whitespace-nowrap"
                                   onClick={() => void onUpdateReportStatus(rep.id, 'cleaned')}
                                 >
                                   {t.markCleaned}
@@ -548,6 +553,7 @@ export function AdminDashboard({
                                   variant="glass"
                                   size="sm"
                                   icon={<RotateCcw size={13} />}
+                                  className="whitespace-nowrap"
                                   onClick={() => void onUpdateReportStatus(rep.id, 'reported')}
                                 >
                                   {t.reopenZone}
@@ -644,6 +650,7 @@ export function AdminDashboard({
                                   variant="glass"
                                   size="sm"
                                   tint={isActive ? '#FF9F0A' : GREEN}
+                                  className="whitespace-nowrap"
                                   onClick={() =>
                                     void onUpdatePartnerStatus(
                                       partner.id,
@@ -794,13 +801,13 @@ export function AdminDashboard({
                   />
                   <SegmentedControl
                     size="lg"
+                    className="blob-full-segmented"
                     value={ckEnv}
                     onValueChange={(v) => setCkEnv(v as 'development' | 'production')}
                     items={[
                       { value: 'development', label: 'Development' },
                       { value: 'production', label: 'Production' },
                     ]}
-                    style={{ width: '100%' }}
                   />
                   <Button
                     type="submit"

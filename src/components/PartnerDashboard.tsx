@@ -249,7 +249,7 @@ export function PartnerDashboard({
                 size="sm"
                 icon={<ArrowLeft size={14} />}
                 onClick={onBackToApp}
-                className="w-full justify-start"
+                className="w-full !justify-start whitespace-nowrap"
               >
                 {t.backToApp}
               </Button>
@@ -259,7 +259,7 @@ export function PartnerDashboard({
                 size="sm"
                 icon={<LogOut size={14} />}
                 onClick={onSignOut}
-                className="w-full justify-start"
+                className="w-full !justify-start whitespace-nowrap"
               >
                 {t.signOut}
               </Button>
@@ -296,6 +296,7 @@ export function PartnerDashboard({
                 size="md"
                 icon={<Plus size={16} />}
                 onClick={openCreateModal}
+                className="whitespace-nowrap"
               >
                 {t.createReward}
               </Button>
