@@ -186,40 +186,61 @@
 
 /* Hartă top switcher: 3-segment frosted glass pill (All · Yours · Community) */
 .blob-map-segmented.lg-segmented {
-  --lg-tab-width: auto;
+  --lg-tabs: 3;
+  --lg-tab-width: clamp(92px, calc((min(100vw, 440px) - 72px) / 3), 114px);
   --lg-tab-height: 36px;
-  --lg-segment-track: rgba(118, 118, 128, 0.14);
+  --lg-segment-track: rgba(235, 235, 240, 0.84);
   --lg-segment-thumb: #ffffff;
   --lg-segment-label: #111827;
 }
 
-.blob-map-segmented.lg-segmented > .lg-tab-bar-glass {
-  --lg-glass: rgba(248, 248, 251, 0.84);
-  --lg-blur: 22px;
-  --lg-saturate: 1.85;
-  --lg-edge: rgba(255, 255, 255, 0.65);
-  --lg-drop: rgba(0, 0, 0, 0.14);
+.blob-map-segmented.lg-segmented > .lg-tab-bar-glass,
+.blob-map-segmented.lg-segmented > .lg-tab-bar-glass[data-within],
+.blob-map-segmented.lg-segmented > .lg-tab-bar-glass.lg-glass[data-rim] {
+  --lg-rim: none;
+  background-color: var(--lg-segment-track);
+  background-image: none;
+  -webkit-backdrop-filter: blur(22px) saturate(1.85);
+  backdrop-filter: blur(22px) saturate(1.85);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12), inset 0 0 0 0.5px rgba(255, 255, 255, 0.72);
+}
+
+.blob-map-segmented.lg-segmented .lg-segmented-thumb {
+  background: var(--lg-segment-thumb);
+  box-shadow: 0 2px 7px rgba(0, 0, 0, 0.16), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease;
 }
 
 :is([data-theme="dark"], .dark) .blob-map-segmented.lg-segmented {
-  --lg-segment-track: rgba(255, 255, 255, 0.08);
-  --lg-segment-thumb: rgba(255, 255, 255, 0.16);
+  --lg-segment-track: rgba(28, 34, 44, 0.82);
+  --lg-segment-thumb: rgba(255, 255, 255, 0.22);
   --lg-segment-label: #ffffff;
 }
 
-:is([data-theme="dark"], .dark) .blob-map-segmented.lg-segmented > .lg-tab-bar-glass {
-  --lg-glass: rgba(34, 42, 54, 0.72);
-  --lg-blur: 22px;
-  --lg-saturate: 1.8;
-  --lg-edge: rgba(255, 255, 255, 0.16);
-  --lg-drop: rgba(0, 0, 0, 0.42);
+:is([data-theme="dark"], .dark) .blob-map-segmented.lg-segmented > .lg-tab-bar-glass,
+:is([data-theme="dark"], .dark) .blob-map-segmented.lg-segmented > .lg-tab-bar-glass[data-within],
+:is([data-theme="dark"], .dark) .blob-map-segmented.lg-segmented > .lg-tab-bar-glass.lg-glass[data-rim] {
+  -webkit-backdrop-filter: blur(22px) saturate(1.8);
+  backdrop-filter: blur(22px) saturate(1.8);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.42), inset 0 0 0 0.5px rgba(255, 255, 255, 0.14);
+}
+
+:is([data-theme="dark"], .dark) .blob-map-segmented.lg-segmented .lg-segmented-thumb {
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35), inset 0 0 0 0.5px rgba(255, 255, 255, 0.22);
 }
 
 .blob-map-segmented.lg-segmented :is(.lg-tab, .lg-tab-copy) {
   white-space: nowrap;
-  padding-inline: 12px;
-  font-size: 13px;
-  font-weight: 600;
+  padding-inline: 8px;
+  font-size: clamp(11.5px, 3.1vw, 13px);
+  font-weight: 500;
+  opacity: 0.7;
+  transition: opacity 160ms ease, color 160ms ease;
+}
+
+.blob-map-segmented.lg-segmented :is(.lg-tab, .lg-tab-copy)[data-selected] {
+  font-weight: 700;
+  opacity: 1;
 }
 
 /* Full-width 2-segment control (Portal role/mode & CloudKit environment) */
