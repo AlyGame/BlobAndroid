@@ -129,12 +129,40 @@ export const copy: Record<
     recoverAccountHint: string;
     recoverAccountBtn: string;
     accountNotFound: string;
+    invalidAccountPassword: string;
+    useRecoveryCodeToggle: string;
+    usePasswordToggle: string;
+    recoveryCodePlaceholder: string;
+    recoveryCodeLabel: string;
+    recoveryCodeHint: string;
+    copyRecoveryCode: string;
+    copiedLabel: string;
+    exportBackupCode: string;
+    importBackupToggle: string;
+    importBackupPlaceholder: string;
+    invalidBackupCode: string;
+    pointsRestoredNote: string;
     welcomeBack: string;
     deviceVerified: string;
     unlockFaceId: string;
     enableFaceId: string;
     continueAs: string;
     useAnotherAccount: string;
+    verifyPasswordLabel: string;
+    // Legacy BlobIOS migration
+    legacyIosTab: string;
+    legacyIosPrompt: string;
+    legacyIosSwitchBtn: string;
+    legacyIosICloudHint: string;
+    legacyIosICloudNoCloudKit: string;
+    legacyIosVerifiedPrefix: string;
+    legacyIosSetPasswordBtn: string;
+    legacyIosNotFound: string;
+    legacyIosNotOwner: string;
+    legacyProtectTitle: string;
+    legacyProtectDesc: string;
+    legacyProtectAction: string;
+    legacyProtectSaved: string;
     // Rewards & Business Upload
     rewardsTitle: string;
     ecoBalance: string;
@@ -207,6 +235,15 @@ export const copy: Record<
     saveReward: string;
     deleteReward: string;
     deleteRewardConfirm: string;
+    rewardImageLabel: string;
+    rewardImageUpload: string;
+    rewardImageUrlPlaceholder: string;
+    rewardImageRemove: string;
+    rewardImageHint: string;
+    rewardPreviewLabel: string;
+    allOffersFilter: string;
+    activeOffersFilter: string;
+    pausedOffersFilter: string;
     // Admin Dashboard
     adminConsole: string;
     wasteZones: string;
@@ -347,15 +384,42 @@ export const copy: Record<
     backBtn: 'Înapoi',
     getStartedBtn: 'Să începem',
     recoverAccountTitle: 'Autentificare cont existent',
-    recoverAccountHint: 'Introdu numele tău de utilizator (@username) pentru a-ți recupera profilul și punctele din CloudKit.',
+    recoverAccountHint: 'Introdu @username și parola contului tău pentru a-ți recupera profilul și punctele pe acest telefon.',
     recoverAccountBtn: 'Intră în cont',
     accountNotFound: 'Nu am găsit niciun cont înregistrat cu acest username.',
+    invalidAccountPassword: 'Parolă sau cod de recuperare incorect.',
+    useRecoveryCodeToggle: 'Am uitat parola · folosește codul de recuperare',
+    usePasswordToggle: 'Înapoi la autentificarea cu parolă',
+    recoveryCodePlaceholder: 'Cod de recuperare (ex: BLOB-XXXX-XXXX)',
+    recoveryCodeLabel: 'Cod de recuperare cont',
+    recoveryCodeHint: 'Salvează acest cod. Îl poți folosi împreună cu @username pentru a-ți muta contul și punctele pe un telefon nou.',
+    copyRecoveryCode: 'Copiază codul',
+    copiedLabel: 'Copiat',
+    exportBackupCode: 'Copiază pachet transfer telefon nou',
+    importBackupToggle: 'Am un pachet de transfer de pe vechiul telefon',
+    importBackupPlaceholder: 'Lipește codul de transfer + introdu parola contului',
+    invalidBackupCode: 'Cod de transfer invalid sau parolă incorectă.',
+    pointsRestoredNote: 'Punctele și voucherele tale au fost restaurate în siguranță.',
     welcomeBack: 'Bun venit înapoi',
-    deviceVerified: 'Dispozitiv și cont CloudKit verificate',
+    deviceVerified: 'Dispozitiv și cont verificate',
     unlockFaceId: 'Deblochează cu Face ID / Passkey',
     enableFaceId: 'Activează Face ID / Passkey',
-    continueAs: 'Continuă ca',
+    continueAs: 'Deblochează contul',
     useAnotherAccount: 'Folosește alt cont / Creează cont nou',
+    verifyPasswordLabel: 'Introdu parola contului',
+    legacyIosTab: 'iOS / iCloud',
+    legacyIosPrompt: 'Acest cont a fost creat în versiunea anterioară de iOS și nu are încă parolă. Conectează-te cu Apple iCloud pentru a-l prelua în siguranță.',
+    legacyIosSwitchBtn: 'Continuă cu Apple iCloud',
+    legacyIosICloudHint: 'Dacă aveai deja cont în varianta anterioară de iOS, autentifică-te cu același cont Apple iCloud pentru a-ți recupera automat @username-ul și punctele.',
+    legacyIosICloudNoCloudKit: 'Sincronizarea Apple CloudKit JS nu este configurată încă pe acest portal. Dacă ești pe același iPhone, actualizează aplicația direct peste varianta veche pentru migrare automată.',
+    legacyIosVerifiedPrefix: 'Cont iOS verificat',
+    legacyIosSetPasswordBtn: 'Setează parola și intră în cont',
+    legacyIosNotFound: 'Nu am găsit un cont BlobIOS asociat acestui cont Apple iCloud.',
+    legacyIosNotOwner: 'Acest @username aparține altui cont Apple iCloud și nu poate fi preluat.',
+    legacyProtectTitle: 'Protejează-ți contul din iOS',
+    legacyProtectDesc: 'Contul și punctele tale au fost păstrate automat. Setează o parolă pentru a nu le pierde când schimbi telefonul.',
+    legacyProtectAction: 'Setează parolă',
+    legacyProtectSaved: 'Parola și codul de recuperare au fost activate pentru contul tău.',
     rewardsTitle: 'Recompense',
     ecoBalance: 'SOLD ECO',
     availableRewards: 'Disponibile',
@@ -425,6 +489,15 @@ export const copy: Record<
     saveReward: 'Salvează recompensa',
     deleteReward: 'Șterge recompensa',
     deleteRewardConfirm: 'Sigur dorești să ștergi această recompensă?',
+    rewardImageLabel: 'Imagine recompensă',
+    rewardImageUpload: 'Încarcă imagine',
+    rewardImageUrlPlaceholder: 'Sau lipește link imagine (https://...)',
+    rewardImageRemove: 'Elimină',
+    rewardImageHint: 'Optimizată automat pentru aplicația mobilă (JPG/PNG/WebP).',
+    rewardPreviewLabel: 'Previzualizare în aplicație',
+    allOffersFilter: 'Toate',
+    activeOffersFilter: 'Active',
+    pausedOffersFilter: 'În pauză',
     adminConsole: 'Consolă Super Admin',
     wasteZones: 'Zone raportate',
     partnersTab: 'Parteneri',
@@ -563,15 +636,42 @@ export const copy: Record<
     backBtn: 'Back',
     getStartedBtn: 'Get Started',
     recoverAccountTitle: 'Sign in to existing account',
-    recoverAccountHint: 'Enter your @username to recover your profile and points balance from CloudKit.',
+    recoverAccountHint: 'Enter your @username and password to verify ownership and restore your profile and points on this phone.',
     recoverAccountBtn: 'Sign in',
     accountNotFound: 'No registered account found for this username.',
+    invalidAccountPassword: 'Incorrect password or recovery code.',
+    useRecoveryCodeToggle: 'Forgot password · use recovery code',
+    usePasswordToggle: 'Back to password sign in',
+    recoveryCodePlaceholder: 'Recovery code (e.g. BLOB-XXXX-XXXX)',
+    recoveryCodeLabel: 'Account recovery code',
+    recoveryCodeHint: 'Keep this code safe. Use it with your @username to recover your account and points on a new phone.',
+    copyRecoveryCode: 'Copy code',
+    copiedLabel: 'Copied',
+    exportBackupCode: 'Copy new-phone transfer token',
+    importBackupToggle: 'I have a transfer token from my old phone',
+    importBackupPlaceholder: 'Paste transfer token + enter your password',
+    invalidBackupCode: 'Invalid transfer token or wrong password.',
+    pointsRestoredNote: 'Your points balance and vouchers have been safely restored.',
     welcomeBack: 'Welcome back',
-    deviceVerified: 'Device & CloudKit Account Verified',
+    deviceVerified: 'Device & Account Verified',
     unlockFaceId: 'Unlock with Face ID / Passkey',
     enableFaceId: 'Enable Face ID / Passkey',
-    continueAs: 'Continue as',
+    continueAs: 'Unlock account',
     useAnotherAccount: 'Use another account / Create new',
+    verifyPasswordLabel: 'Enter account password',
+    legacyIosTab: 'iOS / iCloud',
+    legacyIosPrompt: 'This account was created in the previous iOS app without a password. Sign in with Apple iCloud to verify ownership safely.',
+    legacyIosSwitchBtn: 'Verify with Apple iCloud',
+    legacyIosICloudHint: 'Existing iOS users: sign in with the Apple iCloud account linked to your previous Blob app to restore your @username and points automatically.',
+    legacyIosICloudNoCloudKit: 'Apple CloudKit JS is not configured here yet. On the same iPhone, updating directly over the previous app migrates your account automatically.',
+    legacyIosVerifiedPrefix: 'Verified iOS account',
+    legacyIosSetPasswordBtn: 'Set password & open account',
+    legacyIosNotFound: 'No existing BlobIOS account was found for this Apple iCloud account.',
+    legacyIosNotOwner: 'This @username belongs to a different Apple iCloud account.',
+    legacyProtectTitle: 'Secure your migrated iOS account',
+    legacyProtectDesc: 'Your account and points were preserved automatically. Set a password so you can also move them to a new phone.',
+    legacyProtectAction: 'Set password',
+    legacyProtectSaved: 'Password and recovery code are now active for your account.',
     rewardsTitle: 'Rewards',
     ecoBalance: 'ECO BALANCE',
     availableRewards: 'Available',
@@ -641,6 +741,15 @@ export const copy: Record<
     saveReward: 'Save Reward',
     deleteReward: 'Delete Reward',
     deleteRewardConfirm: 'Are you sure you want to delete this reward?',
+    rewardImageLabel: 'Reward image',
+    rewardImageUpload: 'Upload image',
+    rewardImageUrlPlaceholder: 'Or paste image URL (https://...)',
+    rewardImageRemove: 'Remove',
+    rewardImageHint: 'Automatically optimized for mobile display (JPG/PNG/WebP).',
+    rewardPreviewLabel: 'Mobile app preview',
+    allOffersFilter: 'All',
+    activeOffersFilter: 'Active',
+    pausedOffersFilter: 'Paused',
     adminConsole: 'Super Admin Console',
     wasteZones: 'Waste Zones',
     partnersTab: 'Partners',

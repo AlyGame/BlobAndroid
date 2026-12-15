@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, ChevronRight } from 'lucide-react';
+import { AlertTriangle, ChevronRight, Clock } from 'lucide-react';
 import { copy, GREEN } from '../copy';
 import type { Language, Report, ThemeColors } from '../types';
+import { EcoHaptics } from '../utils/haptics';
+import { useScanRateLimiter } from '../utils/scanRateLimiter';
 import {
   LeafFilledIcon,
   PinDiscIcon,
@@ -20,6 +22,7 @@ type Props = {
   colors: ThemeColors;
   isDark: boolean;
   onOpenCamera: () => void;
+  onCooldownAlert: (formattedRemaining: string) => void;
   onOpenZones: () => void;
   onOpenTrend: () => void;
   onShowPoints: () => void;
@@ -35,11 +38,13 @@ export function ScanView({
   colors,
   isDark,
   onOpenCamera,
+  onCooldownAlert,
   onOpenZones,
   onOpenTrend,
   onShowPoints,
 }: Props) {
   const t = copy[language];
+  const { isLocked, formattedRemainingTime } = useScanRateLimiter();
 
   const nearbyPublicReports = useMemo(() => {
     const activeCommunity = communityReports.filter(
@@ -119,7 +124,10 @@ export function ScanView({
 
         <button
           type="button"
-          onClick={onShowPoints}
+          onClick={() => {
+            EcoHaptics.tap('light');
+            onShowPoints();
+          }}
           className="mt-[10px] flex h-[36px] shrink-0 items-center gap-[7px] rounded-full border px-[11px] transition-transform active:scale-95"
           style={{
             backgroundColor: isDark ? '#18181B' : '#E9E9EC',
@@ -233,17 +241,43 @@ export function ScanView({
         </p>
       </div>
 
-      {/* Primary Green Scan CTA */}
+      {/* Primary Scan CTA (turns orange with remaining cooldown time when rate-limited) */}
       <button
         type="button"
-        onClick={onOpenCamera}
-        className="flex h-[56px] w-full items-center justify-center gap-[9px] rounded-full text-[16.5px] font-semibold text-white shadow-[0_8px_22px_rgba(40,205,65,0.28)] transition-transform active:scale-[0.97]"
+        onClick={() => {
+          if (isLocked) {
+            EcoHaptics.notification('warning');
+            onCooldownAlert(formattedRemainingTime);
+          } else {
+            EcoHaptics.tap('medium');
+            onOpenCamera();
+          }
+        }}
+        className="flex h-[56px] w-full items-center justify-center gap-[9px] rounded-full text-[16.5px] font-semibold text-white transition-transform active:scale-[0.97]"
         style={{
-          background: 'linear-gradient(180deg, #2FD158 0%, #24BD42 100%)',
+          background: isLocked
+            ? 'linear-gradient(180deg, #FF9F0A 0%, #E08600 100%)'
+            : 'linear-gradient(180deg, #2FD158 0%, #24BD42 100%)',
+          boxShadow: isLocked
+            ? '0 8px 22px rgba(255, 159, 10, 0.28)'
+            : '0 8px 22px rgba(40, 205, 65, 0.28)',
         }}
       >
-        <ViewfinderIcon size={20} color="#FFFFFF" strokeWidth={2.2} />
-        <span>{t.scanArea}</span>
+        {isLocked ? (
+          <>
+            <Clock size={20} color="#FFFFFF" strokeWidth={2.2} />
+            <span>
+              {language === 'en'
+                ? `Cooldown active (${formattedRemainingTime})`
+                : `Pauză obligatorie (${formattedRemainingTime})`}
+            </span>
+          </>
+        ) : (
+          <>
+            <ViewfinderIcon size={20} color="#FFFFFF" strokeWidth={2.2} />
+            <span>{t.scanArea}</span>
+          </>
+        )}
       </button>
 
       {/* Activity Section */}
@@ -267,7 +301,10 @@ export function ScanView({
         >
           <button
             type="button"
-            onClick={onOpenZones}
+            onClick={() => {
+              EcoHaptics.tap('light');
+              onOpenZones();
+            }}
             className="flex min-h-[60px] w-full items-center gap-[13px] px-[16px] text-left transition-colors active:bg-white/[0.04]"
           >
             <div
@@ -294,7 +331,10 @@ export function ScanView({
 
           <button
             type="button"
-            onClick={onOpenTrend}
+            onClick={() => {
+              EcoHaptics.tap('light');
+              onOpenTrend();
+            }}
             className="flex min-h-[60px] w-full items-center gap-[13px] px-[16px] text-left transition-colors active:bg-white/[0.04]"
           >
             <div

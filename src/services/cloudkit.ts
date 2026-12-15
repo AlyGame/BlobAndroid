@@ -1,4 +1,5 @@
 import { getRuntimeConfig } from '../config/runtimeConfig';
+import { sanitizeImageUrl } from '../utils/image';
 import type {
   Appearance,
   CloudKitConfig,
@@ -29,6 +30,14 @@ export const CLOUDKIT_RECORD_TYPES = {
   offerRedemption: 'OfferRedemption',
 } as const;
 
+type CloudKitUserIdentity = {
+  userRecordName?: string;
+  nameComponents?: {
+    givenName?: string;
+    familyName?: string;
+  };
+};
+
 declare global {
   interface Window {
     CloudKit?: {
@@ -39,6 +48,14 @@ declare global {
           apiTokenAuth: {
             apiToken: string;
             persist?: boolean;
+            signInButton?: {
+              id: string;
+              theme?: 'black' | 'white' | 'white-with-outline';
+            };
+            signOutButton?: {
+              id: string;
+              theme?: 'black' | 'white' | 'white-with-outline';
+            };
           };
           environment: 'development' | 'production';
         }>;
@@ -81,7 +98,9 @@ type CloudKitDatabase = {
 type CloudKitContainer = {
   publicCloudDatabase: CloudKitDatabase;
   privateCloudDatabase: CloudKitDatabase;
-  setUpAuth: () => Promise<unknown>;
+  setUpAuth: () => Promise<CloudKitUserIdentity | null>;
+  whenUserSignsIn?: () => Promise<CloudKitUserIdentity>;
+  whenUserSignsOut?: () => Promise<void>;
 };
 
 const STORAGE_KEYS = {
@@ -105,6 +124,7 @@ const STORAGE_KEYS = {
   devicePrivateJwk: 'blob:device_private_jwk',
   bonusPoints: 'blob:bonus_points',
   registeredUsernames: 'blob:registered_usernames',
+  accountVault: 'blob:account_vault_v1',
 } as const;
 
 export function readStorage(key: string): string | null {
@@ -328,6 +348,267 @@ export async function hashPassword(password: string): Promise<string> {
       .join('');
   } catch {
     return btoa(unescape(encodeURIComponent(password)));
+  }
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function hexToBytes(hex: string): Uint8Array {
+  const clean = hex.trim();
+  const out = new Uint8Array(Math.floor(clean.length / 2));
+  for (let i = 0; i < out.length; i++) {
+    out[i] = Number.parseInt(clean.slice(i * 2, i * 2 + 2), 16) || 0;
+  }
+  return out;
+}
+
+function constantTimeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+export async function hashSecretPBKDF2(secret: string): Promise<string> {
+  const normalized = secret.trim();
+  const iterations = 100000;
+  if (typeof window !== 'undefined' && window.crypto?.subtle && window.crypto?.getRandomValues) {
+    try {
+      const salt = new Uint8Array(16);
+      window.crypto.getRandomValues(salt);
+      const keyMaterial = await window.crypto.subtle.importKey(
+        'raw',
+        new TextEncoder().encode(normalized),
+        'PBKDF2',
+        false,
+        ['deriveBits']
+      );
+      const bits = await window.crypto.subtle.deriveBits(
+        { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
+        keyMaterial,
+        256
+      );
+      return `pbkdf2$${iterations}$${bytesToHex(salt)}$${bytesToHex(new Uint8Array(bits))}`;
+    } catch {
+      // Fallback below
+    }
+  }
+  return hashPassword(normalized);
+}
+
+export async function verifySecretHash(secret: string, storedHash?: string): Promise<boolean> {
+  if (!storedHash) return false;
+  const normalized = secret.trim();
+  if (!normalized) return false;
+
+  if (storedHash.startsWith('pbkdf2$')) {
+    const parts = storedHash.split('$');
+    if (parts.length !== 4) return false;
+    const iterations = Number.parseInt(parts[1], 10);
+    const salt = hexToBytes(parts[2]);
+    const expectedHex = parts[3];
+    if (!Number.isFinite(iterations) || iterations <= 0 || salt.length === 0 || !expectedHex) {
+      return false;
+    }
+    try {
+      const keyMaterial = await window.crypto.subtle.importKey(
+        'raw',
+        new TextEncoder().encode(normalized),
+        'PBKDF2',
+        false,
+        ['deriveBits']
+      );
+      const bits = await window.crypto.subtle.deriveBits(
+        { name: 'PBKDF2', salt: salt.buffer as ArrayBuffer, iterations, hash: 'SHA-256' },
+        keyMaterial,
+        256
+      );
+      return constantTimeEqual(bytesToHex(new Uint8Array(bits)), expectedHex);
+    } catch {
+      return false;
+    }
+  }
+
+  const legacy = await hashPassword(normalized);
+  return constantTimeEqual(legacy, storedHash);
+}
+
+export function generateRecoveryCode(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = new Uint8Array(8);
+  if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
+    window.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  const chars = Array.from(bytes, (b) => alphabet[b % alphabet.length]);
+  return `BLOB-${chars.slice(0, 4).join('')}-${chars.slice(4, 8).join('')}`;
+}
+
+export type AccountVaultEntry = {
+  username: string;
+  displayName: string;
+  passwordHash: string;
+  recoveryCodeHash?: string;
+  recoveryCodePreview?: string;
+  availablePoints: number;
+  bonusPoints: number;
+  updatedAt: number;
+};
+
+function loadAccountVault(): Record<string, AccountVaultEntry> {
+  try {
+    const raw = readStorage(STORAGE_KEYS.accountVault);
+    if (raw) {
+      return JSON.parse(raw) as Record<string, AccountVaultEntry>;
+    }
+  } catch {
+    // ignore
+  }
+  return {};
+}
+
+export function saveAccountToVault(entry: AccountVaultEntry): void {
+  const clean = sanitizeUsername(entry.username);
+  if (!clean) return;
+  const vault = loadAccountVault();
+  vault[clean] = {
+    ...vault[clean],
+    ...entry,
+    username: clean,
+    updatedAt: Date.now(),
+  };
+  writeStorage(STORAGE_KEYS.accountVault, JSON.stringify(vault));
+}
+
+export function updateAccountVaultPoints(
+  username: string,
+  availablePoints: number,
+  bonusPoints: number
+): void {
+  const clean = sanitizeUsername(username);
+  if (!clean) return;
+  const vault = loadAccountVault();
+  if (!vault[clean]) return;
+  vault[clean] = {
+    ...vault[clean],
+    availablePoints: Math.max(0, Math.round(availablePoints)),
+    bonusPoints: Math.max(0, Math.round(bonusPoints)),
+    updatedAt: Date.now(),
+  };
+  writeStorage(STORAGE_KEYS.accountVault, JSON.stringify(vault));
+}
+
+export function deleteAccountFromVault(username: string): void {
+  const clean = sanitizeUsername(username);
+  if (!clean) return;
+  const vault = loadAccountVault();
+  if (vault[clean]) {
+    delete vault[clean];
+    writeStorage(STORAGE_KEYS.accountVault, JSON.stringify(vault));
+  }
+}
+
+export async function createOfflineTransferToken(params: {
+  username: string;
+  displayName: string;
+  passwordHash: string;
+  recoveryCodeHash?: string;
+  availablePoints: number;
+  redemptions: RewardRedemption[];
+}): Promise<string> {
+  const clean = sanitizeUsername(params.username);
+  const payload = {
+    v: 1,
+    u: clean,
+    n: params.displayName.trim() || clean,
+    ph: params.passwordHash,
+    rch: params.recoveryCodeHash || '',
+    pts: Math.max(0, Math.round(params.availablePoints)),
+    r: params.redemptions
+      .filter((item) => sanitizeUsername(item.username) === clean)
+      .slice(0, 30),
+    ts: Date.now(),
+  };
+  const sig = await hashPassword(`${payload.u}|${payload.ph}|${payload.pts}|${payload.ts}`);
+  const full = JSON.stringify({ ...payload, sig });
+  const encoded = btoa(unescape(encodeURIComponent(full)))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
+  return `BLOB1.${encoded}`;
+}
+
+export async function verifyAndDecodeTransferToken(
+  tokenRaw: string,
+  secret: string,
+  secretType: 'password' | 'recoveryCode'
+): Promise<{
+  ok: true;
+  username: string;
+  displayName: string;
+  availablePoints: number;
+  passwordHash: string;
+  recoveryCodeHash?: string;
+  redemptions: RewardRedemption[];
+} | {
+  ok: false;
+  reason: 'invalid_token' | 'invalid_credentials';
+}> {
+  const trimmed = tokenRaw.trim();
+  if (!trimmed.startsWith('BLOB1.')) {
+    return { ok: false, reason: 'invalid_token' };
+  }
+  try {
+    const b64 = trimmed.slice(6).replace(/-/g, '+').replace(/_/g, '/');
+    const pad = b64.length % 4 === 0 ? '' : '='.repeat(4 - (b64.length % 4));
+    const json = decodeURIComponent(escape(atob(b64 + pad)));
+    const parsed = JSON.parse(json) as {
+      v?: number;
+      u?: string;
+      n?: string;
+      ph?: string;
+      rch?: string;
+      pts?: number;
+      r?: RewardRedemption[];
+      ts?: number;
+      sig?: string;
+    };
+    const clean = sanitizeUsername(parsed.u || '');
+    if (parsed.v !== 1 || !clean || !parsed.ph || !parsed.ts || !parsed.sig) {
+      return { ok: false, reason: 'invalid_token' };
+    }
+    const expectedSig = await hashPassword(
+      `${clean}|${parsed.ph}|${Math.max(0, Math.round(parsed.pts ?? 0))}|${parsed.ts}`
+    );
+    if (!constantTimeEqual(expectedSig, parsed.sig)) {
+      return { ok: false, reason: 'invalid_token' };
+    }
+    const hashToCheck = secretType === 'recoveryCode' ? parsed.rch : parsed.ph;
+    const verified = await verifySecretHash(
+      secretType === 'recoveryCode' ? secret.trim().toUpperCase() : secret,
+      hashToCheck
+    );
+    if (!verified) {
+      return { ok: false, reason: 'invalid_credentials' };
+    }
+    return {
+      ok: true,
+      username: clean,
+      displayName: (parsed.n || clean).trim(),
+      availablePoints: Math.max(0, Math.round(parsed.pts ?? 0)),
+      passwordHash: parsed.ph,
+      recoveryCodeHash: parsed.rch || undefined,
+      redemptions: Array.isArray(parsed.r) ? parsed.r : [],
+    };
+  } catch {
+    return { ok: false, reason: 'invalid_token' };
   }
 }
 
@@ -724,7 +1005,14 @@ function loadCloudKitScript(): Promise<void> {
   return cloudKitScriptPromise;
 }
 
-async function getCloudKitContainer(config: CloudKitConfig): Promise<CloudKitContainer> {
+async function getCloudKitContainer(
+  config: CloudKitConfig,
+  authButtons?: {
+    signInButtonId?: string;
+    signOutButtonId?: string;
+    theme?: 'black' | 'white' | 'white-with-outline';
+  }
+): Promise<CloudKitContainer> {
   if (!config.containerIdentifier.trim() || !config.apiToken.trim()) {
     throw new Error('Missing CloudKit Container Identifier or API Token.');
   }
@@ -734,7 +1022,11 @@ async function getCloudKitContainer(config: CloudKitConfig): Promise<CloudKitCon
     throw new Error('CloudKit SDK unavailable.');
   }
 
-  const nextKey = `${config.containerIdentifier.trim()}|${config.apiToken.trim()}|${config.environment}`;
+  const authSuffix = authButtons?.signInButtonId
+    ? `|${authButtons.signInButtonId}|${authButtons.signOutButtonId || ''}|${authButtons.theme || 'black'}`
+    : '';
+  const nextKey = `${config.containerIdentifier.trim()}|${config.apiToken.trim()}|${config.environment}${authSuffix}`;
+
   if (configuredKey !== nextKey) {
     window.CloudKit.configure({
       locale: 'en-us',
@@ -744,6 +1036,22 @@ async function getCloudKitContainer(config: CloudKitConfig): Promise<CloudKitCon
           apiTokenAuth: {
             apiToken: config.apiToken.trim(),
             persist: true,
+            ...(authButtons?.signInButtonId
+              ? {
+                  signInButton: {
+                    id: authButtons.signInButtonId,
+                    theme: authButtons.theme || 'black',
+                  },
+                }
+              : {}),
+            ...(authButtons?.signOutButtonId
+              ? {
+                  signOutButton: {
+                    id: authButtons.signOutButtonId,
+                    theme: authButtons.theme || 'black',
+                  },
+                }
+              : {}),
           },
           environment: config.environment,
         },
@@ -819,6 +1127,7 @@ export async function checkUsernameStatus(
 
   const localUsername = sanitizeUsername(readStorage(STORAGE_KEYS.username) || '');
   const currentDeviceUUID = getDeviceUUID();
+  const vault = loadAccountVault();
 
   if (!config.enabled) {
     if (localUsername && localUsername === clean) {
@@ -827,6 +1136,9 @@ export async function checkUsernameStatus(
         displayName: readStorage(STORAGE_KEYS.name) || clean,
       };
     }
+    if (vault[clean]) {
+      return { status: 'taken' };
+    }
     return { status: 'available' };
   }
 
@@ -834,6 +1146,9 @@ export async function checkUsernameStatus(
     const container = await getCloudKitContainer(config);
     const existing = await fetchRecordByName(container.publicCloudDatabase, `user_${clean}`);
     if (!existing) {
+      if (vault[clean] && localUsername !== clean) {
+        return { status: 'taken' };
+      }
       return { status: 'available' };
     }
 
@@ -849,7 +1164,9 @@ export async function checkUsernameStatus(
 
     return { status: 'taken' };
   } catch {
-    // Graceful local-first fallback when network/CloudKit is unreachable
+    if (vault[clean] && localUsername !== clean) {
+      return { status: 'taken' };
+    }
     return { status: 'available' };
   }
 }
@@ -861,6 +1178,9 @@ export async function registerUserIdentityInCloudKit(
     displayName: string;
     referredBy?: string;
     score?: number;
+    passwordHash?: string;
+    recoveryCodeHash?: string;
+    allowDeviceTransfer?: boolean;
   }
 ): Promise<void> {
   const clean = sanitizeUsername(params.username);
@@ -873,14 +1193,20 @@ export async function registerUserIdentityInCloudKit(
 
   const existing = await fetchRecordByName(container.publicCloudDatabase, `user_${clean}`);
   const existingOwner = String(existing?.fields?.deviceUUID?.value || '');
-  if (existing && existingOwner && existingOwner !== deviceUUID) {
+  if (
+    existing &&
+    existingOwner &&
+    existingOwner !== deviceUUID &&
+    !params.allowDeviceTransfer
+  ) {
     throw new Error('Acest username aparține altui dispozitiv / cont.');
   }
 
+  const existingOwnerICloudID = String(existing?.fields?.ownerICloudID?.value || '');
   const fields: Record<string, { value: unknown }> = {
     username: { value: clean },
     displayName: { value: params.displayName.trim() || clean },
-    ownerICloudID: { value: deviceUUID },
+    ownerICloudID: { value: existingOwnerICloudID || deviceUUID },
     deviceUUID: { value: deviceUUID },
     devicePublicKey: { value: devicePublicKey },
     deviceSignature: { value: deviceSignature },
@@ -892,6 +1218,12 @@ export async function registerUserIdentityInCloudKit(
   }
   if (params.score !== undefined) {
     fields.score = { value: params.score };
+  }
+  if (params.passwordHash) {
+    fields.passwordHash = { value: params.passwordHash };
+  }
+  if (params.recoveryCodeHash) {
+    fields.recoveryCodeHash = { value: params.recoveryCodeHash };
   }
   const cleanRef = params.referredBy ? sanitizeUsername(params.referredBy) : '';
   if (cleanRef) {
@@ -927,49 +1259,445 @@ export async function registerUserIdentityInCloudKit(
   }
 }
 
-export async function recoverAccountFromCloudKit(
-  config: CloudKitConfig,
-  rawUsername: string
-): Promise<{ username: string; displayName: string; score: number } | null> {
-  const clean = sanitizeUsername(rawUsername);
-  if (!clean) return null;
+export type AccountRecoveryResult =
+  | {
+      ok: true;
+      username: string;
+      displayName: string;
+      score: number;
+      passwordHash?: string;
+      recoveryCodeHash?: string;
+      recoveryCodePreview?: string;
+    }
+  | {
+      ok: false;
+      reason: 'not_found' | 'invalid_credentials' | 'legacy_ios_needs_icloud';
+      legacyDisplayName?: string;
+    };
 
-  // Check local saved account first if CloudKit is disabled
+export async function authenticateAndRecoverAccount(
+  config: CloudKitConfig,
+  rawUsername: string,
+  secret: string,
+  secretType: 'password' | 'recoveryCode' = 'password'
+): Promise<AccountRecoveryResult> {
+  const clean = sanitizeUsername(rawUsername);
+  if (!clean) return { ok: false, reason: 'not_found' };
+
+  const normalizedSecret =
+    secretType === 'recoveryCode' ? secret.trim().toUpperCase() : secret;
+  if (!normalizedSecret) {
+    return { ok: false, reason: 'invalid_credentials' };
+  }
+
+  const vault = loadAccountVault();
+  const vaultEntry = vault[clean];
+  const currentDevice = getDeviceUUID();
+
+  // Check local saved account & vault when CloudKit is disabled or as local verification source
   if (!config.enabled) {
+    if (vaultEntry) {
+      const targetHash =
+        secretType === 'recoveryCode'
+          ? vaultEntry.recoveryCodeHash
+          : vaultEntry.passwordHash;
+      const valid = await verifySecretHash(normalizedSecret, targetHash);
+      if (!valid) {
+        return { ok: false, reason: 'invalid_credentials' };
+      }
+      return {
+        ok: true,
+        username: clean,
+        displayName: vaultEntry.displayName || clean,
+        score: vaultEntry.availablePoints,
+        passwordHash: vaultEntry.passwordHash,
+        recoveryCodeHash: vaultEntry.recoveryCodeHash,
+        recoveryCodePreview: vaultEntry.recoveryCodePreview,
+      };
+    }
+
     const savedProfile = readStorage(STORAGE_KEYS.profile);
     if (savedProfile) {
       try {
         const parsed = JSON.parse(savedProfile) as UserProfile;
         if (sanitizeUsername(parsed.username) === clean) {
+          const targetHash =
+            secretType === 'recoveryCode'
+              ? parsed.recoveryCodeHash
+              : parsed.passwordHash;
+          if (!targetHash) {
+            return { ok: false, reason: 'invalid_credentials' };
+          }
+          const valid = await verifySecretHash(normalizedSecret, targetHash);
+          if (!valid) {
+            return { ok: false, reason: 'invalid_credentials' };
+          }
           return {
+            ok: true,
             username: clean,
             displayName: parsed.firstName || clean,
             score: parsed.bonusPoints || 0,
+            passwordHash: parsed.passwordHash,
+            recoveryCodeHash: parsed.recoveryCodeHash,
+            recoveryCodePreview: parsed.recoveryCodePreview,
           };
         }
       } catch {
         // ignore
       }
     }
-    return null;
+    return { ok: false, reason: 'not_found' };
   }
+
+  // CloudKit-enabled lookup + cryptographic ownership verification
+  try {
+    const container = await getCloudKitContainer(config);
+    const existing = await fetchRecordByName(container.publicCloudDatabase, `user_${clean}`);
+    if (!existing) {
+      if (vaultEntry) {
+        const targetHash =
+          secretType === 'recoveryCode'
+            ? vaultEntry.recoveryCodeHash
+            : vaultEntry.passwordHash;
+        const valid = await verifySecretHash(normalizedSecret, targetHash);
+        if (!valid) return { ok: false, reason: 'invalid_credentials' };
+        return {
+          ok: true,
+          username: clean,
+          displayName: vaultEntry.displayName || clean,
+          score: vaultEntry.availablePoints,
+          passwordHash: vaultEntry.passwordHash,
+          recoveryCodeHash: vaultEntry.recoveryCodeHash,
+          recoveryCodePreview: vaultEntry.recoveryCodePreview,
+        };
+      }
+      return { ok: false, reason: 'not_found' };
+    }
+
+    const displayName = String(existing.fields?.displayName?.value || clean);
+    const cloudScore = Number(existing.fields?.score?.value ?? 0);
+    const cloudPwHash = String(existing.fields?.passwordHash?.value || '');
+    const cloudRecHash = String(existing.fields?.recoveryCodeHash?.value || '');
+    const ownerDevice = String(existing.fields?.deviceUUID?.value || '');
+    const existingOwnerICloudID = String(existing.fields?.ownerICloudID?.value || '');
+
+    const targetHash =
+      secretType === 'recoveryCode'
+        ? cloudRecHash || vaultEntry?.recoveryCodeHash
+        : cloudPwHash || vaultEntry?.passwordHash;
+
+    if (targetHash) {
+      const valid = await verifySecretHash(normalizedSecret, targetHash);
+      if (!valid) {
+        return { ok: false, reason: 'invalid_credentials' };
+      }
+    } else if (!ownerDevice || ownerDevice !== currentDevice) {
+      // Existing BlobIOS accounts do not have passwordHash/recoveryCodeHash yet.
+      // Signal the UI to guide the rightful owner through verified Apple iCloud sign-in
+      // instead of letting a stranger hijack the handle by typing the username.
+      return {
+        ok: false,
+        reason: 'legacy_ios_needs_icloud',
+        legacyDisplayName: displayName,
+      };
+    }
+
+    // Re-bind verified ownership to this phone's hardware/WebCrypto signing key
+    // while preserving the existing Apple iCloud ownerICloudID for BlobIOS compatibility.
+    const signPayload = `${clean}:${currentDevice}`;
+    const { deviceUUID, devicePublicKey, deviceSignature } = await signDevicePayload(signPayload);
+    await container.publicCloudDatabase
+      .saveRecords([
+        {
+          recordType: CLOUDKIT_RECORD_TYPES.userIdentity,
+          recordName: `user_${clean}`,
+          recordChangeTag: existing.recordChangeTag,
+          fields: {
+            ownerICloudID: { value: existingOwnerICloudID || deviceUUID },
+            deviceUUID: { value: deviceUUID },
+            devicePublicKey: { value: devicePublicKey },
+            deviceSignature: { value: deviceSignature },
+            updatedAt: { value: Date.now() },
+          },
+        },
+      ])
+      .catch(() => {});
+
+    const effectiveScore = Math.max(
+      cloudScore,
+      vaultEntry && vaultEntry.username === clean ? vaultEntry.availablePoints : 0
+    );
+
+    return {
+      ok: true,
+      username: clean,
+      displayName,
+      score: effectiveScore,
+      passwordHash: cloudPwHash || vaultEntry?.passwordHash,
+      recoveryCodeHash: cloudRecHash || vaultEntry?.recoveryCodeHash,
+      recoveryCodePreview: vaultEntry?.recoveryCodePreview,
+    };
+  } catch {
+    if (vaultEntry) {
+      const targetHash =
+        secretType === 'recoveryCode'
+          ? vaultEntry.recoveryCodeHash
+          : vaultEntry.passwordHash;
+      const valid = await verifySecretHash(normalizedSecret, targetHash);
+      if (!valid) return { ok: false, reason: 'invalid_credentials' };
+      return {
+        ok: true,
+        username: clean,
+        displayName: vaultEntry.displayName || clean,
+        score: vaultEntry.availablePoints,
+        passwordHash: vaultEntry.passwordHash,
+        recoveryCodeHash: vaultEntry.recoveryCodeHash,
+        recoveryCodePreview: vaultEntry.recoveryCodePreview,
+      };
+    }
+    return { ok: false, reason: 'not_found' };
+  }
+}
+
+export type AppleICloudSession = {
+  userRecordName: string;
+  displayName?: string;
+};
+
+export async function initCloudKitAppleAuth(
+  config: CloudKitConfig,
+  signInButtonId: string,
+  isDark: boolean,
+  onAuthenticated: (session: AppleICloudSession) => void
+): Promise<{ ok: boolean; message?: string; cleanup?: () => void }> {
+  if (!config.enabled) {
+    return { ok: false, message: 'CloudKit disabled' };
+  }
+  let cancelled = false;
+  try {
+    const container = await getCloudKitContainer(config, {
+      signInButtonId,
+      theme: isDark ? 'white' : 'black',
+    });
+
+    const extractSession = (identity: CloudKitUserIdentity | null | undefined): AppleICloudSession | null => {
+      const recName = identity?.userRecordName?.trim();
+      if (!recName) return null;
+      const fullName = [
+        identity?.nameComponents?.givenName,
+        identity?.nameComponents?.familyName,
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .trim();
+      return {
+        userRecordName: recName,
+        displayName: fullName || undefined,
+      };
+    };
+
+    const initialIdentity = await container.setUpAuth();
+    if (cancelled) return { ok: true };
+
+    const initialSession = extractSession(initialIdentity);
+    if (initialSession) {
+      onAuthenticated(initialSession);
+    }
+
+    if (typeof container.whenUserSignsIn === 'function') {
+      const listenSignIn = () => {
+        container
+          .whenUserSignsIn?.()
+          .then((identity) => {
+            if (cancelled) return;
+            const session = extractSession(identity);
+            if (session) {
+              onAuthenticated(session);
+            }
+          })
+          .catch(() => {});
+      };
+      listenSignIn();
+    }
+
+    return {
+      ok: true,
+      cleanup: () => {
+        cancelled = true;
+      },
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'CloudKit iCloud Auth error',
+    };
+  }
+}
+
+export type LegacyIOSRecoveryResult =
+  | {
+      ok: true;
+      username: string;
+      displayName: string;
+      score: number;
+      hasPassword: boolean;
+      passwordHash?: string;
+      recoveryCodeHash?: string;
+      ownerICloudID: string;
+    }
+  | {
+      ok: false;
+      reason: 'not_found' | 'not_owner' | 'cloudkit_unavailable';
+    };
+
+export async function recoverLegacyIOSWithAppleID(
+  config: CloudKitConfig,
+  iCloudUserRecordName: string,
+  preferredUsername?: string
+): Promise<LegacyIOSRecoveryResult> {
+  if (!config.enabled || !iCloudUserRecordName.trim()) {
+    return { ok: false, reason: 'cloudkit_unavailable' };
+  }
+
+  try {
+    const container = await getCloudKitContainer(config);
+    const cleanPreferred = preferredUsername ? sanitizeUsername(preferredUsername) : '';
+
+    // 1. Check Private DB UserProfile (BlobIOS stores user's authoritative username & points here)
+    let privateProfileRecord: CloudKitRecord | null = null;
+    try {
+      const privRes = await container.privateCloudDatabase.performQuery({
+        recordType: CLOUDKIT_RECORD_TYPES.userProfile,
+      });
+      privateProfileRecord = privRes.records?.[0] ?? null;
+    } catch {
+      privateProfileRecord = null;
+    }
+
+    const privateUsername = sanitizeUsername(
+      String(privateProfileRecord?.fields?.username?.value || '')
+    );
+    const privateDisplayName = String(
+      privateProfileRecord?.fields?.displayName?.value || ''
+    ).trim();
+    const privatePoints = Math.max(
+      0,
+      Number(privateProfileRecord?.fields?.points?.value ?? 0) || 0
+    );
+
+    // 2. Locate Public UserIdentity either by preferredUsername, privateUsername, or ownerICloudID
+    let publicRecord: CloudKitRecord | null = null;
+    if (cleanPreferred) {
+      publicRecord = await fetchRecordByName(container.publicCloudDatabase, `user_${cleanPreferred}`);
+    } else if (privateUsername) {
+      publicRecord = await fetchRecordByName(container.publicCloudDatabase, `user_${privateUsername}`);
+    }
+
+    if (!publicRecord) {
+      try {
+        const matched = await container.publicCloudDatabase.performQuery({
+          recordType: CLOUDKIT_RECORD_TYPES.userIdentity,
+          filterBy: [
+            {
+              fieldName: 'ownerICloudID',
+              comparator: 'EQUALS',
+              fieldValue: { value: iCloudUserRecordName },
+            },
+          ],
+        });
+        publicRecord = matched.records?.[0] ?? null;
+      } catch {
+        publicRecord = null;
+      }
+    }
+
+    if (!publicRecord && !privateUsername) {
+      return { ok: false, reason: 'not_found' };
+    }
+
+    const resolvedUsername = sanitizeUsername(
+      String(publicRecord?.fields?.username?.value || cleanPreferred || privateUsername)
+    );
+    if (!resolvedUsername) {
+      return { ok: false, reason: 'not_found' };
+    }
+
+    const recordOwnerICloud = String(publicRecord?.fields?.ownerICloudID?.value || '');
+    const recordDeviceUUID = String(publicRecord?.fields?.deviceUUID?.value || '');
+    const currentDevice = getDeviceUUID();
+    const ownedViaPrivateDB = Boolean(privateUsername && privateUsername === resolvedUsername);
+    const ownedViaICloudID = Boolean(
+      recordOwnerICloud && recordOwnerICloud === iCloudUserRecordName
+    );
+    const ownedViaDevice = Boolean(recordDeviceUUID && recordDeviceUUID === currentDevice);
+
+    if (publicRecord && !ownedViaICloudID && !ownedViaPrivateDB && !ownedViaDevice) {
+      return { ok: false, reason: 'not_owner' };
+    }
+
+    const displayName = String(
+      publicRecord?.fields?.displayName?.value || privateDisplayName || resolvedUsername
+    ).trim();
+    const publicScore = Math.max(0, Number(publicRecord?.fields?.score?.value ?? 0) || 0);
+    const score = Math.max(publicScore, privatePoints);
+    const passwordHash = String(publicRecord?.fields?.passwordHash?.value || '');
+    const recoveryCodeHash = String(publicRecord?.fields?.recoveryCodeHash?.value || '');
+
+    return {
+      ok: true,
+      username: resolvedUsername,
+      displayName: displayName || resolvedUsername,
+      score,
+      hasPassword: Boolean(passwordHash),
+      passwordHash: passwordHash || undefined,
+      recoveryCodeHash: recoveryCodeHash || undefined,
+      ownerICloudID: recordOwnerICloud || iCloudUserRecordName,
+    };
+  } catch {
+    return { ok: false, reason: 'cloudkit_unavailable' };
+  }
+}
+
+export async function upgradeLegacyAccountCredentials(
+  config: CloudKitConfig,
+  params: {
+    username: string;
+    displayName: string;
+    passwordHash: string;
+    recoveryCodeHash: string;
+    score: number;
+    ownerICloudID?: string;
+  }
+): Promise<void> {
+  const clean = sanitizeUsername(params.username);
+  if (!clean || !config.enabled) return;
 
   const container = await getCloudKitContainer(config);
+  const signPayload = `${clean}:${getDeviceUUID()}`;
+  const { deviceUUID, devicePublicKey, deviceSignature } = await signDevicePayload(signPayload);
   const existing = await fetchRecordByName(container.publicCloudDatabase, `user_${clean}`);
-  if (!existing) return null;
+  const existingOwnerICloud = String(existing?.fields?.ownerICloudID?.value || '');
+  const nowMs = Date.now();
 
-  const displayName = String(existing.fields?.displayName?.value || clean);
-  const score = Number(existing.fields?.score?.value ?? 0);
-
-  // Re-bind current device signature if not already owned by another locked device
-  const currentDevice = getDeviceUUID();
-  const ownerDevice = String(existing.fields?.deviceUUID?.value || '');
-  if (!ownerDevice || ownerDevice === currentDevice) {
-    return { username: clean, displayName, score };
-  }
-
-  // Allow login recovery by username lookup (user explicitly signing into their existing handle)
-  return { username: clean, displayName, score };
+  await container.publicCloudDatabase.saveRecords([
+    {
+      recordType: CLOUDKIT_RECORD_TYPES.userIdentity,
+      recordName: `user_${clean}`,
+      recordChangeTag: existing?.recordChangeTag,
+      fields: {
+        username: { value: clean },
+        displayName: { value: params.displayName.trim() || clean },
+        ownerICloudID: { value: params.ownerICloudID || existingOwnerICloud || deviceUUID },
+        deviceUUID: { value: deviceUUID },
+        devicePublicKey: { value: devicePublicKey },
+        deviceSignature: { value: deviceSignature },
+        passwordHash: { value: params.passwordHash },
+        recoveryCodeHash: { value: params.recoveryCodeHash },
+        score: { value: params.score },
+        updatedAt: { value: nowMs },
+      },
+    },
+  ]);
 }
 
 export async function saveUserScoreToCloudKit(
@@ -1106,6 +1834,7 @@ export async function uploadBusinessOfferToCloudKit(
   const container = await getCloudKitContainer(config);
   const recordName = offer.cloudKitRecordName || `offer_${offer.id}`;
   const existing = await fetchRecordByName(container.publicCloudDatabase, recordName);
+  const safeImageUrl = sanitizeImageUrl(offer.imageUrl) || '';
 
   const fields: Record<string, { value: unknown }> = {
     rewardId: { value: offer.id },
@@ -1113,6 +1842,7 @@ export async function uploadBusinessOfferToCloudKit(
     partnerName: { value: offer.partnerName },
     title: { value: offer.title },
     description: { value: offer.description },
+    imageUrl: { value: safeImageUrl },
     pointsCost: { value: offer.pointsCost },
     category: { value: offer.category },
     active: { value: offer.active ? 1 : 0 },
@@ -1164,12 +1894,16 @@ export async function fetchBusinessOffersFromCloudKit(
           ? Number(stockRaw)
           : undefined;
       const catRaw = String(f.category?.value || 'eco');
+      const safeImg = sanitizeImageUrl(
+        typeof f.imageUrl?.value === 'string' ? f.imageUrl.value : undefined
+      );
       return {
         id: String(f.rewardId?.value || rec.recordName || Date.now()),
         partnerId: String(f.partnerId?.value || ''),
         partnerName: String(f.partnerName?.value || 'Partner'),
         title: String(f.title?.value || 'Eco Offer'),
         description: String(f.description?.value || ''),
+        imageUrl: safeImg,
         pointsCost: Number(f.pointsCost?.value ?? 20),
         category: (['food', 'mobility', 'shopping', 'eco'].includes(catRaw)
           ? catRaw

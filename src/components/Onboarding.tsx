@@ -8,32 +8,48 @@ import {
   ChevronLeft,
   ChevronsUpDown,
   Cloud,
+  Eye,
+  EyeOff,
   Gift,
   Globe,
+  KeyRound,
   Loader2,
+  Lock,
   MapPin,
   Recycle,
+  ShieldCheck,
   Sparkles,
   User,
   XCircle,
 } from 'lucide-react';
 import { SegmentedControl } from 'glisse';
 import { copy, GREEN, IOS_BLUE, IOS_RED } from '../copy';
-import type { CloudKitConfig, Language, ThemeColors } from '../types';
+import type { CloudKitConfig, Language, RewardRedemption, ThemeColors } from '../types';
 import { FlagRO, FlagUK } from './BlobIcons';
 import { getAssetUrl } from '../utils/platform';
 import {
+  authenticateAndRecoverAccount,
   checkUsernameStatus,
-  recoverAccountFromCloudKit,
+  generateRecoveryCode,
+  hashSecretPBKDF2,
+  initCloudKitAppleAuth,
+  recoverLegacyIOSWithAppleID,
   sanitizeUsername,
+  upgradeLegacyAccountCredentials,
+  verifyAndDecodeTransferToken,
+  type AppleICloudSession,
 } from '../services/cloudkit';
 
 export type OnboardingFinishPayload = {
   firstName: string;
   username: string;
+  passwordHash?: string;
+  recoveryCodeHash?: string;
+  recoveryCodePreview?: string;
   referralCode?: string;
   isLoginRecovery?: boolean;
   recoveredPoints?: number;
+  restoredRedemptions?: RewardRedemption[];
 };
 
 type Props = {
@@ -51,6 +67,7 @@ type Props = {
 
 type SetupStep = 'profileSetup' | 'featureShowcase';
 type AuthMode = 'create' | 'login';
+type RecoveryMethod = 'password' | 'recoveryCode' | 'transferToken' | 'legacyIos';
 
 export function Onboarding({
   name,
@@ -68,6 +85,30 @@ export function Onboarding({
 
   const [step, setStep] = useState<SetupStep>('profileSetup');
   const [authMode, setAuthMode] = useState<AuthMode>('create');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+
+  // Login / Phone Switch / Legacy iOS state
+  const [recoveryMethod, setRecoveryMethod] = useState<RecoveryMethod>('password');
+  const [loginSecret, setLoginSecret] = useState('');
+  const [transferToken, setTransferToken] = useState('');
+  const [showLoginSecret, setShowLoginSecret] = useState(false);
+  const [legacyHintPrompt, setLegacyHintPrompt] = useState(false);
+  const [appleSession, setAppleSession] = useState<AppleICloudSession | null>(null);
+  const [isCheckingLegacyICloud, setIsCheckingLegacyICloud] = useState(false);
+  const [legacyVerifiedAccount, setLegacyVerifiedAccount] = useState<{
+    username: string;
+    displayName: string;
+    score: number;
+    hasPassword: boolean;
+    passwordHash?: string;
+    recoveryCodeHash?: string;
+    ownerICloudID: string;
+  } | null>(null);
+  const [legacyNewPassword, setLegacyNewPassword] = useState('');
+  const [legacyConfirmPassword, setLegacyConfirmPassword] = useState('');
+
   const [referralCode, setReferralCode] = useState('');
   const [showcaseIndex, setShowcaseIndex] = useState(0);
   const [isSaving, setIsSaving] = useState(false);
@@ -92,10 +133,27 @@ export function Onboarding({
     !username.includes(' ') &&
     username.trim().toLowerCase() === cleanUser;
   const isUsernameValid = isUsernameSyntaxValid && usernameAvailable !== false;
-  const isCreateFormValid = isFirstNameValid && isUsernameValid && !isCheckingUsername;
-  const isLoginFormValid = cleanUser.length >= 3 && cleanUser.length <= 20 && !isSaving;
+  const isPasswordValid = password.length >= 6;
+  const isConfirmValid = confirmPassword === password && isPasswordValid;
+  const isCreateFormValid =
+    isFirstNameValid && isUsernameValid && isPasswordValid && isConfirmValid && !isCheckingUsername;
 
-  // Debounced CloudKit username availability check (250ms, matching OnboardingView.swift)
+  const isLegacyPasswordReady =
+    legacyVerifiedAccount !== null &&
+    (legacyVerifiedAccount.hasPassword ||
+      (legacyNewPassword.length >= 6 && legacyConfirmPassword === legacyNewPassword));
+
+  const isLoginFormValid =
+    recoveryMethod === 'transferToken'
+      ? transferToken.trim().startsWith('BLOB1.') && loginSecret.trim().length >= 4 && !isSaving
+      : recoveryMethod === 'legacyIos'
+        ? isLegacyPasswordReady && !isSaving
+        : cleanUser.length >= 3 &&
+          cleanUser.length <= 20 &&
+          loginSecret.trim().length >= 4 &&
+          !isSaving;
+
+  // Debounced CloudKit + local vault username availability check (250ms)
   useEffect(() => {
     if (authMode !== 'create') {
       setIsCheckingUsername(false);
@@ -146,6 +204,90 @@ export function Onboarding({
     };
   }, [username, cleanUser, authMode, cloudKitConfig, t.usernameTaken, t.usernameInvalid]);
 
+  // Mount Apple CloudKit Web Auth for existing BlobIOS iCloud recovery
+  useEffect(() => {
+    if (authMode !== 'login' || recoveryMethod !== 'legacyIos' || !cloudKitConfig.enabled) {
+      return;
+    }
+
+    let cleanupFn: (() => void) | undefined;
+    let active = true;
+
+    const verifySession = async (session: AppleICloudSession) => {
+      if (!active) return;
+      setAppleSession(session);
+      setIsCheckingLegacyICloud(true);
+      setErrorMessage(null);
+      try {
+        const res = await recoverLegacyIOSWithAppleID(
+          cloudKitConfig,
+          session.userRecordName,
+          cleanUser.length >= 3 ? cleanUser : undefined
+        );
+        if (!active) return;
+        if (res.ok) {
+          setLegacyVerifiedAccount({
+            username: res.username,
+            displayName: res.displayName,
+            score: res.score,
+            hasPassword: res.hasPassword,
+            passwordHash: res.passwordHash,
+            recoveryCodeHash: res.recoveryCodeHash,
+            ownerICloudID: res.ownerICloudID,
+          });
+          setUsername(res.username);
+          if (!name.trim()) setName(res.displayName);
+          setErrorMessage(null);
+        } else {
+          setLegacyVerifiedAccount(null);
+          setErrorMessage(
+            res.reason === 'not_owner'
+              ? t.legacyIosNotOwner
+              : res.reason === 'not_found'
+                ? t.legacyIosNotFound
+                : t.legacyIosICloudNoCloudKit
+          );
+        }
+      } finally {
+        if (active) setIsCheckingLegacyICloud(false);
+      }
+    };
+
+    if (appleSession) {
+      void verifySession(appleSession);
+      return;
+    }
+
+    void initCloudKitAppleAuth(
+      cloudKitConfig,
+      'blob-ck-apple-signin',
+      isDark,
+      (session) => {
+        void verifySession(session);
+      }
+    ).then((res) => {
+      cleanupFn = res.cleanup;
+      if (!res.ok && active && res.message) {
+        setErrorMessage(res.message);
+      }
+    });
+
+    return () => {
+      active = false;
+      cleanupFn?.();
+    };
+  }, [
+    authMode,
+    recoveryMethod,
+    cloudKitConfig,
+    isDark,
+    appleSession,
+    cleanUser,
+    t.legacyIosNotOwner,
+    t.legacyIosNotFound,
+    t.legacyIosICloudNoCloudKit,
+  ]);
+
   // Animate Feature Showcase slide 0 / slide 1 when active
   useEffect(() => {
     if (step !== 'featureShowcase') return;
@@ -184,6 +326,14 @@ export function Onboarding({
       setErrorMessage(t.usernameInvalid);
       return;
     }
+    if (!isPasswordValid) {
+      setErrorMessage(t.passwordShort);
+      return;
+    }
+    if (!isConfirmValid) {
+      setErrorMessage(t.passwordMismatch);
+      return;
+    }
     setErrorMessage(null);
     setStep('featureShowcase');
   };
@@ -191,9 +341,17 @@ export function Onboarding({
   const handleCompleteOnboarding = async () => {
     setIsSaving(true);
     try {
+      const recoveryCode = generateRecoveryCode();
+      const [passwordHash, recoveryCodeHash] = await Promise.all([
+        hashSecretPBKDF2(password),
+        hashSecretPBKDF2(recoveryCode),
+      ]);
       await finish({
         firstName: cleanName || cleanUser,
         username: cleanUser,
+        passwordHash,
+        recoveryCodeHash,
+        recoveryCodePreview: recoveryCode,
         referralCode: sanitizeUsername(referralCode) || undefined,
       });
     } finally {
@@ -203,16 +361,130 @@ export function Onboarding({
 
   const handleLoginExisting = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorMessage(null);
+    setLegacyHintPrompt(false);
+
+    if (recoveryMethod === 'legacyIos') {
+      if (!legacyVerifiedAccount) {
+        setErrorMessage(t.legacyIosNotFound);
+        return;
+      }
+      if (!legacyVerifiedAccount.hasPassword) {
+        if (legacyNewPassword.length < 6) {
+          setErrorMessage(t.passwordShort);
+          return;
+        }
+        if (legacyConfirmPassword !== legacyNewPassword) {
+          setErrorMessage(t.passwordMismatch);
+          return;
+        }
+      }
+      setIsSaving(true);
+      try {
+        let finalPwHash = legacyVerifiedAccount.passwordHash;
+        let finalRecHash = legacyVerifiedAccount.recoveryCodeHash;
+        let recPreview: string | undefined;
+
+        if (!legacyVerifiedAccount.hasPassword) {
+          const recCode = generateRecoveryCode();
+          const [pwHash, recHash] = await Promise.all([
+            hashSecretPBKDF2(legacyNewPassword),
+            hashSecretPBKDF2(recCode),
+          ]);
+          finalPwHash = pwHash;
+          finalRecHash = recHash;
+          recPreview = recCode;
+          await upgradeLegacyAccountCredentials(cloudKitConfig, {
+            username: legacyVerifiedAccount.username,
+            displayName: legacyVerifiedAccount.displayName,
+            passwordHash: pwHash,
+            recoveryCodeHash: recHash,
+            score: legacyVerifiedAccount.score,
+            ownerICloudID: legacyVerifiedAccount.ownerICloudID,
+          }).catch(() => {});
+        }
+
+        setName(legacyVerifiedAccount.displayName);
+        setUsername(legacyVerifiedAccount.username);
+        await finish({
+          firstName: legacyVerifiedAccount.displayName,
+          username: legacyVerifiedAccount.username,
+          passwordHash: finalPwHash,
+          recoveryCodeHash: finalRecHash,
+          recoveryCodePreview: recPreview,
+          isLoginRecovery: true,
+          recoveredPoints: legacyVerifiedAccount.score,
+        });
+      } finally {
+        setIsSaving(false);
+      }
+      return;
+    }
+
+    if (recoveryMethod === 'transferToken') {
+      if (!transferToken.trim().startsWith('BLOB1.')) {
+        setErrorMessage(t.invalidBackupCode);
+        return;
+      }
+      if (!loginSecret.trim()) {
+        setErrorMessage(t.invalidBackupCode);
+        return;
+      }
+      setIsSaving(true);
+      try {
+        const guessRecovery = /^BLOB-[A-Z0-9]{4}-[A-Z0-9]{4}$/i.test(loginSecret.trim());
+        const decoded = await verifyAndDecodeTransferToken(
+          transferToken,
+          loginSecret,
+          guessRecovery ? 'recoveryCode' : 'password'
+        );
+        if (!decoded.ok) {
+          setErrorMessage(t.invalidBackupCode);
+          return;
+        }
+        setName(decoded.displayName);
+        setUsername(decoded.username);
+        await finish({
+          firstName: decoded.displayName,
+          username: decoded.username,
+          passwordHash: decoded.passwordHash,
+          recoveryCodeHash: decoded.recoveryCodeHash,
+          isLoginRecovery: true,
+          recoveredPoints: decoded.availablePoints,
+          restoredRedemptions: decoded.redemptions,
+        });
+      } finally {
+        setIsSaving(false);
+      }
+      return;
+    }
+
     if (!cleanUser || cleanUser.length < 3) {
       setErrorMessage(t.usernameInvalid);
       return;
     }
-    setErrorMessage(null);
+    if (!loginSecret.trim()) {
+      setErrorMessage(t.invalidAccountPassword);
+      return;
+    }
+
     setIsSaving(true);
     try {
-      const recovered = await recoverAccountFromCloudKit(cloudKitConfig, cleanUser);
-      if (!recovered) {
-        setErrorMessage(t.accountNotFound);
+      const recovered = await authenticateAndRecoverAccount(
+        cloudKitConfig,
+        cleanUser,
+        loginSecret,
+        recoveryMethod === 'recoveryCode' ? 'recoveryCode' : 'password'
+      );
+      if (!recovered.ok) {
+        if (recovered.reason === 'legacy_ios_needs_icloud') {
+          setLegacyHintPrompt(true);
+          setErrorMessage(t.legacyIosPrompt);
+        } else {
+          setErrorMessage(
+            recovered.reason === 'not_found' ? t.accountNotFound : t.invalidAccountPassword
+          );
+        }
         return;
       }
       setName(recovered.displayName);
@@ -220,11 +492,14 @@ export function Onboarding({
       await finish({
         firstName: recovered.displayName,
         username: recovered.username,
+        passwordHash: recovered.passwordHash,
+        recoveryCodeHash: recovered.recoveryCodeHash,
+        recoveryCodePreview: recovered.recoveryCodePreview,
         isLoginRecovery: true,
         recoveredPoints: recovered.score,
       });
     } catch {
-      setErrorMessage(t.accountNotFound);
+      setErrorMessage(t.invalidAccountPassword);
     } finally {
       setIsSaving(false);
     }
@@ -381,14 +656,12 @@ export function Onboarding({
 
             {showcaseIndex === 1 && (
               <div className="relative flex h-full w-full flex-col items-center justify-between bg-[#101215] p-[16px] text-white">
-                {/* 3x3 Camera Rule of Thirds Grid */}
                 <div className="pointer-events-none absolute inset-0 grid grid-cols-3 grid-rows-3 opacity-15">
                   {Array.from({ length: 9 }).map((_, i) => (
                     <div key={i} className="border border-white/40" />
                   ))}
                 </div>
 
-                {/* Camera Top HUD */}
                 <div className="relative z-10 flex w-full items-center justify-between text-[11px] font-bold">
                   <span className="rounded-full bg-white/15 px-[8px] py-[2px] text-[#FFD60A]">
                     1x
@@ -396,7 +669,6 @@ export function Onboarding({
                   <span className="tracking-wider text-white/75">.LOCAL</span>
                 </div>
 
-                {/* Waste Detection Bounding Box */}
                 <div className="relative z-10 flex flex-col items-center gap-[8px]">
                   <div
                     className="relative flex h-[88px] w-[88px] items-center justify-center rounded-[14px] border-2 transition-all duration-500"
@@ -417,7 +689,6 @@ export function Onboarding({
                   )}
                 </div>
 
-                {/* Bottom Saved Local Toast */}
                 <div
                   className="relative z-10 flex w-full items-center justify-between rounded-[14px] border border-white/15 bg-white/10 px-[12px] py-[9px] backdrop-blur-md transition-all duration-400"
                   style={{
@@ -450,7 +721,6 @@ export function Onboarding({
                     : 'linear-gradient(145deg, #E8F5ED 0%, #F4F7FA 100%)',
                 }}
               >
-                {/* Simulated Map Grid & Pins */}
                 <div className="relative flex-1">
                   {[
                     { top: '18%', left: '18%', score: 2, color: GREEN },
@@ -472,7 +742,6 @@ export function Onboarding({
                   ))}
                 </div>
 
-                {/* Partner Reward Strip */}
                 <div
                   className="flex items-center justify-between rounded-[14px] border px-[12px] py-[10px] shadow-sm"
                   style={{
@@ -502,7 +771,6 @@ export function Onboarding({
             )}
           </div>
 
-          {/* Text Description */}
           <div className="mt-[20px] px-[8px] text-center">
             <h2 className="text-[21px] font-bold tracking-[-0.3px]">{currentSlide.title}</h2>
             <p
@@ -575,7 +843,7 @@ export function Onboarding({
     );
   }
 
-  // --- SCREEN 1: Profile Setup or Existing Account Login ---
+  // --- SCREEN 1: Profile Setup or Verified Existing Account Login ---
   return (
     <form
       onSubmit={authMode === 'create' ? handleProceedToShowcase : handleLoginExisting}
@@ -612,22 +880,22 @@ export function Onboarding({
         </div>
 
         {/* Center App Icon + Title */}
-        <div className="mt-[18px] flex flex-col items-center text-center">
+        <div className="mt-[14px] flex flex-col items-center text-center">
           <img
             src={getAssetUrl('assets/blob-logo.png')}
             alt="Blob"
-            className="h-[82px] w-[82px] rounded-[20px] object-contain drop-shadow-[0_10px_18px_rgba(0,153,77,0.22)]"
+            className="h-[74px] w-[74px] rounded-[18px] object-contain drop-shadow-[0_10px_18px_rgba(0,153,77,0.22)]"
           />
 
           <h1
-            className="mt-[16px] text-[30px] leading-[1.15] font-bold tracking-[-0.6px] text-balance"
+            className="mt-[14px] text-[28px] leading-[1.15] font-bold tracking-[-0.6px] text-balance"
             style={{ color: colors.text }}
           >
             {t.welcome}
           </h1>
 
           <p
-            className="mt-[8px] max-w-[305px] text-[14.5px] leading-[1.38]"
+            className="mt-[6px] max-w-[305px] text-[14px] leading-[1.38]"
             style={{ color: isDark ? colors.secondary : '#7D7D82' }}
           >
             {t.subtitle}
@@ -635,7 +903,7 @@ export function Onboarding({
         </div>
 
         {/* Sign Up / Log In Mode Switcher */}
-        <div className="mt-[20px]">
+        <div className="mt-[18px]">
           <SegmentedControl
             size="md"
             className="blob-full-segmented"
@@ -652,7 +920,7 @@ export function Onboarding({
         </div>
 
         {authMode === 'create' ? (
-          <div className="mt-[18px]">
+          <div className="mt-[16px]">
             <div
               className="mb-[8px] ml-[8px] text-[12px] font-medium tracking-[0.45px] uppercase"
               style={{ color: isDark ? colors.secondary : '#7D7D82' }}
@@ -676,15 +944,15 @@ export function Onboarding({
               <button
                 type="button"
                 onClick={toggleLanguage}
-                className="flex min-h-[53px] w-full items-center gap-[13px] px-[16px] text-left transition-colors active:bg-black/[0.03]"
+                className="flex min-h-[50px] w-full items-center gap-[13px] px-[16px] text-left transition-colors active:bg-black/[0.03]"
               >
-                <Globe size={19} color={IOS_BLUE} strokeWidth={1.85} />
-                <span className="flex-1 text-[16px]" style={{ color: colors.text }}>
+                <Globe size={18} color={IOS_BLUE} strokeWidth={1.85} />
+                <span className="flex-1 text-[15.5px]" style={{ color: colors.text }}>
                   {t.language}
                 </span>
                 <span className="flex items-center gap-[7px]">
-                  {language === 'ro' ? <FlagRO size={17} /> : <FlagUK size={17} />}
-                  <span className="text-[15.5px] font-medium" style={{ color: GREEN }}>
+                  {language === 'ro' ? <FlagRO size={16} /> : <FlagUK size={16} />}
+                  <span className="text-[15px] font-medium" style={{ color: GREEN }}>
                     {t.languageName}
                   </span>
                   <ChevronsUpDown size={14} color={GREEN} />
@@ -694,7 +962,7 @@ export function Onboarding({
               <div className="ml-[48px] h-[0.5px]" style={{ backgroundColor: colors.border }} />
 
               {/* Row 2: First Name */}
-              <div className="flex min-h-[53px] items-center gap-[12px] px-[16px]">
+              <div className="flex min-h-[50px] items-center gap-[12px] px-[16px]">
                 <User
                   size={18}
                   color={isFirstNameValid ? GREEN : iconColor}
@@ -707,7 +975,7 @@ export function Onboarding({
                   placeholder={t.firstName}
                   maxLength={32}
                   autoComplete="given-name"
-                  className={`w-full bg-transparent py-[12px] text-[16px] ${placeholderClass} outline-none`}
+                  className={`w-full bg-transparent py-[11px] text-[15.5px] ${placeholderClass} outline-none`}
                   style={{ color: colors.text }}
                 />
                 {name.length > 0 && (
@@ -726,9 +994,9 @@ export function Onboarding({
               <div className="ml-[48px] h-[0.5px]" style={{ backgroundColor: colors.border }} />
 
               {/* Row 3: Username with debounced CloudKit uniqueness check */}
-              <div className="flex min-h-[53px] items-center gap-[12px] px-[16px]">
+              <div className="flex min-h-[50px] items-center gap-[12px] px-[16px]">
                 <span
-                  className="w-[18px] text-center text-[17.5px] font-semibold"
+                  className="w-[18px] text-center text-[17px] font-semibold"
                   style={{
                     color:
                       usernameAvailable === false
@@ -751,7 +1019,7 @@ export function Onboarding({
                   autoCorrect="off"
                   autoComplete="username"
                   maxLength={20}
-                  className={`w-full bg-transparent py-[12px] text-[16px] ${placeholderClass} outline-none`}
+                  className={`w-full bg-transparent py-[11px] text-[15.5px] ${placeholderClass} outline-none`}
                   style={{ color: colors.text }}
                 />
                 {isCheckingUsername ? (
@@ -784,8 +1052,71 @@ export function Onboarding({
 
               <div className="ml-[48px] h-[0.5px]" style={{ backgroundColor: colors.border }} />
 
-              {/* Row 4: Optional Referral / Friend Code (+5 pts) */}
+              {/* Row 4: Account Password (prevents username hijacking) */}
               <div className="flex min-h-[50px] items-center gap-[12px] px-[16px]">
+                <Lock size={17} color={isPasswordValid ? GREEN : iconColor} className="shrink-0" />
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  value={password}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    setErrorMessage(null);
+                  }}
+                  placeholder={t.passwordPlaceholder}
+                  autoComplete="new-password"
+                  maxLength={64}
+                  className={`w-full bg-transparent py-[11px] text-[15.5px] ${placeholderClass} outline-none`}
+                  style={{ color: colors.text }}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label="Toggle password visibility"
+                  className="opacity-60 hover:opacity-100"
+                >
+                  {showPassword ? (
+                    <EyeOff size={17} color={iconColor} />
+                  ) : (
+                    <Eye size={17} color={iconColor} />
+                  )}
+                </button>
+              </div>
+
+              <div className="ml-[48px] h-[0.5px]" style={{ backgroundColor: colors.border }} />
+
+              {/* Row 5: Confirm Password */}
+              <div className="flex min-h-[50px] items-center gap-[12px] px-[16px]">
+                <ShieldCheck
+                  size={17}
+                  color={
+                    confirmPassword.length > 0
+                      ? isConfirmValid
+                        ? GREEN
+                        : IOS_RED
+                      : iconColor
+                  }
+                  className="shrink-0"
+                />
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  value={confirmPassword}
+                  onChange={(e) => {
+                    setConfirmPassword(e.target.value);
+                    setErrorMessage(null);
+                  }}
+                  placeholder={t.confirmPasswordPlaceholder}
+                  autoComplete="new-password"
+                  maxLength={64}
+                  className={`w-full bg-transparent py-[11px] text-[15.5px] ${placeholderClass} outline-none`}
+                  style={{ color: colors.text }}
+                />
+                {isConfirmValid && <CheckCircle2 size={18} color={GREEN} className="shrink-0" />}
+              </div>
+
+              <div className="ml-[48px] h-[0.5px]" style={{ backgroundColor: colors.border }} />
+
+              {/* Row 6: Optional Referral / Friend Code (+5 pts) */}
+              <div className="flex min-h-[48px] items-center gap-[12px] px-[16px]">
                 <Gift
                   size={17}
                   color={referralCode.trim() ? '#FF9F0A' : iconColor}
@@ -799,7 +1130,7 @@ export function Onboarding({
                   autoCapitalize="none"
                   autoCorrect="off"
                   maxLength={20}
-                  className={`w-full bg-transparent py-[11px] text-[14.5px] ${placeholderClass} outline-none`}
+                  className={`w-full bg-transparent py-[10px] text-[14.5px] ${placeholderClass} outline-none`}
                   style={{ color: colors.text }}
                 />
                 {referralCode.trim().length > 0 && (
@@ -837,8 +1168,8 @@ export function Onboarding({
             )}
           </div>
         ) : (
-          /* Existing Account Recovery / Sign In Card */
-          <div className="mt-[18px]">
+          /* Existing Account Ownership-Verified Login / Phone Switch */
+          <div className="mt-[16px]">
             <div
               className="mb-[8px] ml-[8px] text-[12px] font-medium tracking-[0.45px] uppercase"
               style={{ color: isDark ? colors.secondary : '#7D7D82' }}
@@ -854,35 +1185,362 @@ export function Onboarding({
                 boxShadow: '0 4px 18px rgba(0,0,0,0.04)',
               }}
             >
-              <p className="text-[13.5px] leading-[1.4]" style={{ color: colors.secondary }}>
-                {t.recoverAccountHint}
+              <p className="text-[13px] leading-[1.4]" style={{ color: colors.secondary }}>
+                {recoveryMethod === 'transferToken'
+                  ? t.importBackupPlaceholder
+                  : recoveryMethod === 'legacyIos'
+                    ? t.legacyIosICloudHint
+                    : t.recoverAccountHint}
               </p>
 
-              <div
-                className="mt-[12px] flex min-h-[50px] items-center gap-[10px] rounded-[14px] border px-[14px]"
-                style={{
-                  backgroundColor: isDark ? '#242426' : '#F6F6F9',
-                  borderColor: colors.border,
-                }}
-              >
-                <span className="text-[17px] font-semibold" style={{ color: iconColor }}>
-                  @
-                </span>
-                <input
-                  type="text"
-                  value={username}
-                  onChange={(e) => {
-                    setUsername(sanitizeUsername(e.target.value));
-                    setErrorMessage(null);
-                  }}
-                  placeholder={t.usernamePlaceholder}
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  autoComplete="username"
-                  maxLength={20}
-                  className={`w-full bg-transparent py-[11px] text-[16px] ${placeholderClass} outline-none`}
-                  style={{ color: colors.text }}
-                />
+              {recoveryMethod === 'legacyIos' ? (
+                <div className="mt-[12px] flex flex-col gap-[10px]">
+                  <div
+                    className="flex min-h-[46px] items-center gap-[10px] rounded-[14px] border px-[14px]"
+                    style={{
+                      backgroundColor: isDark ? '#242426' : '#F6F6F9',
+                      borderColor: colors.border,
+                    }}
+                  >
+                    <span className="text-[16px] font-semibold" style={{ color: iconColor }}>
+                      @
+                    </span>
+                    <input
+                      type="text"
+                      value={username}
+                      onChange={(e) => {
+                        setUsername(sanitizeUsername(e.target.value));
+                        setErrorMessage(null);
+                      }}
+                      placeholder={`${t.usernamePlaceholder} (opțional)`}
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      maxLength={20}
+                      className={`w-full bg-transparent py-[10px] text-[14.5px] ${placeholderClass} outline-none`}
+                      style={{ color: colors.text }}
+                    />
+                  </div>
+
+                  {!cloudKitConfig.enabled ? (
+                    <div
+                      className="rounded-[12px] border p-[12px] text-[12.5px] leading-[1.45]"
+                      style={{
+                        borderColor: 'rgba(255, 159, 10, 0.35)',
+                        backgroundColor: 'rgba(255, 159, 10, 0.1)',
+                        color: colors.text,
+                      }}
+                    >
+                      {t.legacyIosICloudNoCloudKit}
+                    </div>
+                  ) : (
+                    <div
+                      className="flex flex-col items-center gap-[8px] rounded-[14px] border p-[12px]"
+                      style={{
+                        backgroundColor: isDark ? '#242426' : '#F6F6F9',
+                        borderColor: legacyVerifiedAccount
+                          ? 'rgba(40, 205, 65, 0.5)'
+                          : colors.border,
+                      }}
+                    >
+                      <div id="blob-ck-apple-signin" className="min-h-[40px]" />
+                      {isCheckingLegacyICloud && (
+                        <div className="flex items-center gap-[6px] text-[12px]" style={{ color: colors.secondary }}>
+                          <Loader2 size={14} className="animate-spin" />
+                          <span>CloudKit...</span>
+                        </div>
+                      )}
+                      {legacyVerifiedAccount && (
+                        <div className="w-full rounded-[10px] border border-[#28CD41]/35 bg-[#28CD41]/10 px-[12px] py-[9px]">
+                          <div className="flex items-center gap-[6px] text-[13px] font-semibold" style={{ color: GREEN }}>
+                            <CheckCircle2 size={15} />
+                            <span>
+                              {t.legacyIosVerifiedPrefix}: @{legacyVerifiedAccount.username}
+                            </span>
+                          </div>
+                          <div className="mt-[2px] text-[12px] tabular-nums" style={{ color: colors.text }}>
+                            {legacyVerifiedAccount.displayName} · {legacyVerifiedAccount.score} {t.points}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {legacyVerifiedAccount && !legacyVerifiedAccount.hasPassword && (
+                    <div className="flex flex-col gap-[8px]">
+                      <div
+                        className="flex min-h-[46px] items-center gap-[10px] rounded-[14px] border px-[14px]"
+                        style={{
+                          backgroundColor: isDark ? '#242426' : '#F6F6F9',
+                          borderColor: colors.border,
+                        }}
+                      >
+                        <Lock size={16} color={legacyNewPassword.length >= 6 ? GREEN : iconColor} className="shrink-0" />
+                        <input
+                          type={showLoginSecret ? 'text' : 'password'}
+                          value={legacyNewPassword}
+                          onChange={(e) => {
+                            setLegacyNewPassword(e.target.value);
+                            setErrorMessage(null);
+                          }}
+                          placeholder={t.passwordPlaceholder}
+                          autoComplete="new-password"
+                          className={`w-full bg-transparent py-[9px] text-[14.5px] ${placeholderClass} outline-none`}
+                          style={{ color: colors.text }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowLoginSecret((v) => !v)}
+                          aria-label="Toggle password visibility"
+                          className="opacity-60 hover:opacity-100"
+                        >
+                          {showLoginSecret ? (
+                            <EyeOff size={16} color={iconColor} />
+                          ) : (
+                            <Eye size={16} color={iconColor} />
+                          )}
+                        </button>
+                      </div>
+                      <div
+                        className="flex min-h-[46px] items-center gap-[10px] rounded-[14px] border px-[14px]"
+                        style={{
+                          backgroundColor: isDark ? '#242426' : '#F6F6F9',
+                          borderColor: colors.border,
+                        }}
+                      >
+                        <ShieldCheck
+                          size={16}
+                          color={
+                            legacyConfirmPassword && legacyConfirmPassword === legacyNewPassword
+                              ? GREEN
+                              : iconColor
+                          }
+                          className="shrink-0"
+                        />
+                        <input
+                          type={showLoginSecret ? 'text' : 'password'}
+                          value={legacyConfirmPassword}
+                          onChange={(e) => {
+                            setLegacyConfirmPassword(e.target.value);
+                            setErrorMessage(null);
+                          }}
+                          placeholder={t.confirmPasswordPlaceholder}
+                          autoComplete="new-password"
+                          className={`w-full bg-transparent py-[9px] text-[14.5px] ${placeholderClass} outline-none`}
+                          style={{ color: colors.text }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : recoveryMethod !== 'transferToken' ? (
+                <div className="mt-[12px] flex flex-col gap-[10px]">
+                  <div
+                    className="flex min-h-[48px] items-center gap-[10px] rounded-[14px] border px-[14px]"
+                    style={{
+                      backgroundColor: isDark ? '#242426' : '#F6F6F9',
+                      borderColor: colors.border,
+                    }}
+                  >
+                    <span className="text-[17px] font-semibold" style={{ color: iconColor }}>
+                      @
+                    </span>
+                    <input
+                      type="text"
+                      value={username}
+                      onChange={(e) => {
+                        setUsername(sanitizeUsername(e.target.value));
+                        setLegacyHintPrompt(false);
+                        setErrorMessage(null);
+                      }}
+                      placeholder={t.usernamePlaceholder}
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      autoComplete="username"
+                      maxLength={20}
+                      className={`w-full bg-transparent py-[10px] text-[15.5px] ${placeholderClass} outline-none`}
+                      style={{ color: colors.text }}
+                    />
+                  </div>
+
+                  <div
+                    className="flex min-h-[48px] items-center gap-[10px] rounded-[14px] border px-[14px]"
+                    style={{
+                      backgroundColor: isDark ? '#242426' : '#F6F6F9',
+                      borderColor: colors.border,
+                    }}
+                  >
+                    {recoveryMethod === 'recoveryCode' ? (
+                      <KeyRound size={17} color={iconColor} className="shrink-0" />
+                    ) : (
+                      <Lock size={17} color={iconColor} className="shrink-0" />
+                    )}
+                    <input
+                      type={
+                        recoveryMethod === 'recoveryCode' || showLoginSecret
+                          ? 'text'
+                          : 'password'
+                      }
+                      value={loginSecret}
+                      onChange={(e) => {
+                        setLoginSecret(e.target.value);
+                        setErrorMessage(null);
+                      }}
+                      placeholder={
+                        recoveryMethod === 'recoveryCode'
+                          ? t.recoveryCodePlaceholder
+                          : t.verifyPasswordLabel
+                      }
+                      autoComplete={recoveryMethod === 'password' ? 'current-password' : 'off'}
+                      autoCapitalize={recoveryMethod === 'recoveryCode' ? 'characters' : 'none'}
+                      className={`w-full bg-transparent py-[10px] text-[15.5px] ${placeholderClass} outline-none`}
+                      style={{ color: colors.text }}
+                    />
+                    {recoveryMethod === 'password' && (
+                      <button
+                        type="button"
+                        onClick={() => setShowLoginSecret((v) => !v)}
+                        aria-label="Toggle password visibility"
+                        className="opacity-60 hover:opacity-100"
+                      >
+                        {showLoginSecret ? (
+                          <EyeOff size={16} color={iconColor} />
+                        ) : (
+                          <Eye size={16} color={iconColor} />
+                        )}
+                      </button>
+                    )}
+                  </div>
+
+                  {legacyHintPrompt && (
+                    <div
+                      className="rounded-[12px] border p-[11px]"
+                      style={{
+                        borderColor: 'rgba(40, 205, 65, 0.35)',
+                        backgroundColor: 'rgba(40, 205, 65, 0.08)',
+                      }}
+                    >
+                      <p className="text-[12px] leading-[1.4]" style={{ color: colors.text }}>
+                        {t.legacyIosPrompt}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRecoveryMethod('legacyIos');
+                          setLegacyHintPrompt(false);
+                          setErrorMessage(null);
+                        }}
+                        className="mt-[8px] inline-flex items-center gap-[6px] rounded-[9px] px-[12px] py-[7px] text-[12.5px] font-semibold text-white"
+                        style={{ backgroundColor: GREEN }}
+                      >
+                        <Cloud size={14} />
+                        <span>{t.legacyIosSwitchBtn}</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="mt-[12px] flex flex-col gap-[10px]">
+                  <textarea
+                    value={transferToken}
+                    onChange={(e) => {
+                      setTransferToken(e.target.value);
+                      setErrorMessage(null);
+                    }}
+                    placeholder="BLOB1...."
+                    rows={3}
+                    className={`w-full rounded-[14px] border p-[12px] font-mono text-[12px] ${placeholderClass} outline-none`}
+                    style={{
+                      backgroundColor: isDark ? '#242426' : '#F6F6F9',
+                      borderColor: colors.border,
+                      color: colors.text,
+                    }}
+                  />
+                  <div
+                    className="flex min-h-[46px] items-center gap-[10px] rounded-[14px] border px-[14px]"
+                    style={{
+                      backgroundColor: isDark ? '#242426' : '#F6F6F9',
+                      borderColor: colors.border,
+                    }}
+                  >
+                    <Lock size={16} color={iconColor} className="shrink-0" />
+                    <input
+                      type={showLoginSecret ? 'text' : 'password'}
+                      value={loginSecret}
+                      onChange={(e) => {
+                        setLoginSecret(e.target.value);
+                        setErrorMessage(null);
+                      }}
+                      placeholder={`${t.password} / ${t.recoveryCodeLabel}`}
+                      className={`w-full bg-transparent py-[10px] text-[14.5px] ${placeholderClass} outline-none`}
+                      style={{ color: colors.text }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="mt-[12px] flex flex-col gap-[6px]">
+                {recoveryMethod !== 'password' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRecoveryMethod('password');
+                      setLoginSecret('');
+                      setLegacyHintPrompt(false);
+                      setErrorMessage(null);
+                    }}
+                    className="text-left text-[12.5px] font-medium hover:underline"
+                    style={{ color: GREEN }}
+                  >
+                    {t.usePasswordToggle}
+                  </button>
+                )}
+
+                {recoveryMethod !== 'recoveryCode' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRecoveryMethod('recoveryCode');
+                      setLoginSecret('');
+                      setLegacyHintPrompt(false);
+                      setErrorMessage(null);
+                    }}
+                    className="text-left text-[12.5px] font-medium hover:underline"
+                    style={{ color: GREEN }}
+                  >
+                    {t.useRecoveryCodeToggle}
+                  </button>
+                )}
+
+                {recoveryMethod !== 'legacyIos' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRecoveryMethod('legacyIos');
+                      setLegacyHintPrompt(false);
+                      setErrorMessage(null);
+                    }}
+                    className="text-left text-[12.5px] font-medium hover:underline"
+                    style={{ color: IOS_BLUE }}
+                  >
+                    {t.legacyIosTab} · {t.legacyIosSwitchBtn}
+                  </button>
+                )}
+
+                {recoveryMethod !== 'transferToken' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRecoveryMethod('transferToken');
+                      setLoginSecret('');
+                      setLegacyHintPrompt(false);
+                      setErrorMessage(null);
+                    }}
+                    className="text-left text-[12.5px] font-medium hover:underline"
+                    style={{ color: IOS_BLUE }}
+                  >
+                    {t.importBackupToggle}
+                  </button>
+                )}
               </div>
 
               <div className="mt-[12px] flex items-center gap-[8px]">
@@ -935,7 +1593,13 @@ export function Onboarding({
             <Loader2 size={20} className="animate-spin" />
           ) : (
             <>
-              <span>{authMode === 'create' ? t.continueBtn : t.recoverAccountBtn}</span>
+              <span>
+                {authMode === 'create'
+                  ? t.continueBtn
+                  : recoveryMethod === 'legacyIos' && legacyVerifiedAccount && !legacyVerifiedAccount.hasPassword
+                    ? t.legacyIosSetPasswordBtn
+                    : t.recoverAccountBtn}
+              </span>
               <ArrowRight size={17} strokeWidth={2.4} />
             </>
           )}

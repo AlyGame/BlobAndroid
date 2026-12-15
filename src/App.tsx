@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Building2 } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Building2, Loader2 } from 'lucide-react';
 import { Button, TabBar } from 'glisse';
 import { copy, GREEN } from './copy';
 import type {
@@ -19,17 +19,20 @@ import type {
   RewardRedemption,
   Tab,
   ThemeColors,
-  WasteCategory,
 } from './types';
 import {
   clearAllBlobStorage,
   clearPortalSession,
+  createOfflineTransferToken,
+  deleteAccountFromVault,
   deleteBusinessOfferFromCloudKit,
   deletePartnerFromCloudKit,
   DEMO_PROFILE_DEFAULTS,
   fetchBusinessOffersFromCloudKit,
   fetchOfferRedemptionsFromCloudKit,
   fetchPartnersFromCloudKit,
+  generateRecoveryCode,
+  hashSecretPBKDF2,
   loadBonusPoints,
   loadCloudKitConfig,
   loadPartnersFromStorage,
@@ -40,6 +43,7 @@ import {
   recordReferralRewardInCloudKit,
   registerUserIdentityInCloudKit,
   sanitizeUsername,
+  saveAccountToVault,
   saveAppearanceToStorage,
   saveBonusPoints,
   saveCloudKitConfig,
@@ -59,8 +63,11 @@ import {
   syncOfferRedemptionToCloudKit,
   syncPartnerToCloudKit,
   testCloudKitConnection,
+  updateAccountVaultPoints,
+  upgradeLegacyAccountCredentials,
   uploadBusinessOfferToCloudKit,
 } from './services/cloudkit';
+import { migrateLegacyBlobIOSIfNeeded } from './services/legacyIosMigration';
 import { removePasskey } from './services/passkey';
 import { Onboarding, type OnboardingFinishPayload } from './components/Onboarding';
 import { LoginView } from './components/LoginView';
@@ -69,7 +76,7 @@ import { MapView } from './components/MapView';
 import { RewardsView } from './components/RewardsView';
 import { ProfileView } from './components/ProfileView';
 import { CameraModal } from './components/CameraModal';
-import { ResultSheetModal } from './components/ResultSheetModal';
+import { NoDetectionSheetModal, ResultSheetModal } from './components/ResultSheetModal';
 import { AppDialog } from './components/AppDialog';
 import {
   DetailSheets,
@@ -78,7 +85,21 @@ import {
 import { PortalAuthView } from './components/PortalAuthView';
 import { PartnerDashboard } from './components/PartnerDashboard';
 import { AdminDashboard } from './components/AdminDashboard';
+import { EcoHaptics } from './utils/haptics';
+import { ScanRateLimiter } from './utils/scanRateLimiter';
+import {
+  calculateScanReward,
+  localizedTrashName,
+  type MLAnalysisResult,
+} from './utils/wasteAnalyzer';
 import { getAppPlatform, isNativeCapacitor } from './utils/platform';
+
+type ScanFlow =
+  | { type: 'idle' }
+  | { type: 'capturing' }
+  | { type: 'analyzing' }
+  | { type: 'result'; report: Report }
+  | { type: 'noDetection'; message: string };
 
 const VALID_TABS: ReadonlySet<Tab> = new Set(['scan', 'map', 'rewards', 'profile']);
 
@@ -153,6 +174,15 @@ export default function App() {
   const [authenticated, setAuthenticated] = useState<boolean>(initial.authenticated);
   const [name, setName] = useState<string>(initial.profile?.firstName ?? '');
   const [username, setUsername] = useState<string>(initial.profile?.username ?? '');
+  const [passwordHash, setPasswordHash] = useState<string | undefined>(
+    initial.profile?.passwordHash
+  );
+  const [recoveryCodeHash, setRecoveryCodeHash] = useState<string | undefined>(
+    initial.profile?.recoveryCodeHash
+  );
+  const [recoveryCodePreview, setRecoveryCodePreview] = useState<string | undefined>(
+    initial.profile?.recoveryCodePreview
+  );
   const [avatarDataUrl, setAvatarDataUrl] = useState<string | undefined>(
     initial.profile?.avatarDataUrl
   );
@@ -193,11 +223,9 @@ export default function App() {
   const [tab, setTab] = useState<Tab>(() => getInitialTab());
   const [mapFilter, setMapFilter] = useState<MapFilter>('all');
   const [focusReportId, setFocusReportId] = useState<string | null>(null);
-  const [cameraOpen, setCameraOpen] = useState(false);
-  const [pendingCapture, setPendingCapture] = useState<{
-    score: number;
-    photoDataUrl?: string;
-  } | null>(null);
+  const [scanFlow, setScanFlow] = useState<ScanFlow>({ type: 'idle' });
+  const analyzeTimerRef = useRef<number | null>(null);
+  const analyzeSeqRef = useRef(0);
   const [dialog, setDialog] = useState<DialogConfig | null>(null);
   const [activeSheet, setActiveSheet] = useState<ActiveSheet>(null);
 
@@ -207,6 +235,26 @@ export default function App() {
     const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
     media.addEventListener('change', onChange);
     return () => media.removeEventListener('change', onChange);
+  }, []);
+
+  // Automatic one-time migration for existing BlobIOS (Swift) users updating on iOS
+  useEffect(() => {
+    let active = true;
+    void migrateLegacyBlobIOSIfNeeded().then((migrated) => {
+      if (!active || !migrated) return;
+      setName(migrated.firstName);
+      setUsername(migrated.username);
+      setReports(migrated.reports);
+      setBonusPoints(migrated.bonusPoints);
+      if (migrated.language) setLanguage(migrated.language);
+      if (migrated.appearance) setAppearance(migrated.appearance);
+      if (migrated.avatarDataUrl) setAvatarDataUrl(migrated.avatarDataUrl);
+      setOnboarded(true);
+      setAuthenticated(true);
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -341,7 +389,11 @@ export default function App() {
   };
 
   const activeUsername = username || DEMO_PROFILE_DEFAULTS.username;
-  const earnedPoints = reports.length * 10 + bonusPoints;
+  const earnedPoints = useMemo(
+    () =>
+      reports.reduce((sum, r) => sum + (r.pointsEarned ?? 10), 0) + bonusPoints,
+    [reports, bonusPoints]
+  );
   const userRedemptions = useMemo(
     () => redemptions.filter((r) => r.username === activeUsername),
     [redemptions, activeUsername]
@@ -351,6 +403,13 @@ export default function App() {
     [userRedemptions]
   );
   const availablePoints = Math.max(0, earnedPoints - spentPoints);
+
+  const liveEcoScore = useMemo(() => {
+    if (reports.length === 0) return 10.0;
+    const avg =
+      reports.reduce((acc, r) => acc + (10.5 - r.score * 0.65), 0) / reports.length;
+    return Math.max(1.0, Math.min(10.0, avg));
+  }, [reports]);
 
   const visibleUserRewards = useMemo(() => {
     const suspendedIds = new Set(
@@ -366,15 +425,56 @@ export default function App() {
     return Array.from(byId.values()).sort((a, b) => b.timestamp - a.timestamp);
   }, [reports, communityReports]);
 
+  // Keep local account vault points synchronized so switching accounts or reopening preserves exact balance
+  useEffect(() => {
+    if (!onboarded || !username) return;
+    updateAccountVaultPoints(activeUsername, availablePoints, bonusPoints);
+  }, [onboarded, username, activeUsername, availablePoints, bonusPoints]);
+
   const finishOnboarding = async (payload: OnboardingFinishPayload) => {
     const cleanName = payload.firstName.trim() || DEMO_PROFILE_DEFAULTS.firstName;
     const cleanUser =
       sanitizeUsername(payload.username) || DEMO_PROFILE_DEFAULTS.username;
+    const nextPasswordHash = payload.passwordHash ?? passwordHash;
+    const nextRecoveryHash = payload.recoveryCodeHash ?? recoveryCodeHash;
+    const nextRecoveryPreview = payload.recoveryCodePreview ?? recoveryCodePreview;
+
+    let mergedRedemptions = redemptions;
+    if (payload.restoredRedemptions && payload.restoredRedemptions.length > 0) {
+      const byId = new Map(redemptions.map((r) => [r.id, r]));
+      for (const item of payload.restoredRedemptions) {
+        byId.set(item.id, item);
+      }
+      mergedRedemptions = Array.from(byId.values()).sort((a, b) => b.redeemedAt - a.redeemedAt);
+      setRedemptions(mergedRedemptions);
+      saveRedemptionsToStorage(mergedRedemptions);
+    } else if (payload.isLoginRecovery && cloudKitConfig.enabled) {
+      try {
+        const fetchedRedemptions = await fetchOfferRedemptionsFromCloudKit(cloudKitConfig);
+        if (fetchedRedemptions.length > 0) {
+          const byId = new Map(redemptions.map((r) => [r.id, r]));
+          for (const item of fetchedRedemptions) {
+            byId.set(item.id, item);
+          }
+          mergedRedemptions = Array.from(byId.values()).sort(
+            (a, b) => b.redeemedAt - a.redeemedAt
+          );
+          setRedemptions(mergedRedemptions);
+          saveRedemptionsToStorage(mergedRedemptions);
+        }
+      } catch {
+        // Use locally cached redemptions
+      }
+    }
+
+    const userSpent = mergedRedemptions
+      .filter((r) => sanitizeUsername(r.username) === cleanUser)
+      .reduce((sum, r) => sum + r.pointsCost, 0);
+    const scanPts = reports.reduce((sum, r) => sum + (r.pointsEarned ?? 10), 0);
 
     let nextBonusPoints = bonusPoints;
     if (payload.isLoginRecovery && payload.recoveredPoints !== undefined) {
-      const scanPts = reports.length * 10;
-      nextBonusPoints = Math.max(bonusPoints, payload.recoveredPoints - scanPts);
+      nextBonusPoints = Math.max(0, payload.recoveredPoints + userSpent - scanPts);
       setBonusPoints(nextBonusPoints);
       saveBonusPoints(nextBonusPoints);
     } else if (payload.referralCode && payload.referralCode !== cleanUser) {
@@ -383,9 +483,14 @@ export default function App() {
       saveBonusPoints(nextBonusPoints);
     }
 
+    const computedAvailable = Math.max(0, scanPts + nextBonusPoints - userSpent);
+
     const profile = {
       firstName: cleanName,
       username: cleanUser,
+      passwordHash: nextPasswordHash,
+      recoveryCodeHash: nextRecoveryHash,
+      recoveryCodePreview: nextRecoveryPreview,
       avatarDataUrl,
       language,
       referredBy: payload.referralCode,
@@ -394,20 +499,38 @@ export default function App() {
     };
 
     saveProfileToStorage(profile);
+    if (nextPasswordHash) {
+      saveAccountToVault({
+        username: cleanUser,
+        displayName: cleanName,
+        passwordHash: nextPasswordHash,
+        recoveryCodeHash: nextRecoveryHash,
+        recoveryCodePreview: nextRecoveryPreview,
+        availablePoints: computedAvailable,
+        bonusPoints: nextBonusPoints,
+        updatedAt: Date.now(),
+      });
+    }
+
     setName(cleanName);
     setUsername(cleanUser);
+    setPasswordHash(nextPasswordHash);
+    setRecoveryCodeHash(nextRecoveryHash);
+    setRecoveryCodePreview(nextRecoveryPreview);
     setOnboarded(true);
     setAuthenticated(true);
 
     if (cloudKitConfig.enabled) {
       setSyncState('connecting');
       try {
-        const totalScore = Math.max(0, reports.length * 10 + nextBonusPoints - spentPoints);
         await registerUserIdentityInCloudKit(cloudKitConfig, {
           username: cleanUser,
           displayName: cleanName,
           referredBy: payload.referralCode,
-          score: totalScore,
+          score: computedAvailable,
+          passwordHash: nextPasswordHash,
+          recoveryCodeHash: nextRecoveryHash,
+          allowDeviceTransfer: Boolean(payload.isLoginRecovery),
         });
         if (payload.referralCode && payload.referralCode !== cleanUser) {
           await recordReferralRewardInCloudKit(
@@ -428,6 +551,9 @@ export default function App() {
     saveProfileToStorage({
       firstName: name,
       username,
+      passwordHash,
+      recoveryCodeHash,
+      recoveryCodePreview,
       avatarDataUrl: dataUrl,
       language,
       bonusPoints,
@@ -435,49 +561,125 @@ export default function App() {
     });
   };
 
-  // Scans stay strictly local on-device; only user score syncs to CloudKit UserIdentity
-  const handleSaveReport = async (payload: {
-    score: number;
-    category: WasteCategory;
-    title: string;
-    photoDataUrl?: string;
-  }) => {
-    const loc = await getCurrentLocation(language);
-    const now = Date.now();
-    const newReport: Report = {
-      id: `${now}`,
-      score: payload.score,
-      title: payload.title,
-      date: new Date(now).toLocaleDateString(language === 'ro' ? 'ro-RO' : 'en-GB'),
-      timestamp: now,
-      place: loc.text,
-      lat: loc.lat,
-      lng: loc.lng,
-      category: payload.category,
-      status: 'reported',
-      photoDataUrl: payload.photoDataUrl,
-      ownerUsername: activeUsername,
-    };
+  const showCooldownAlert = (formattedRemaining: string) => {
+    const en = language === 'en';
+    showAlert(
+      en ? 'Scan limit reached' : 'Limită de scanare atinsă',
+      en
+        ? `You have performed more than 10 scans in one minute. To prevent spam and abuse, please wait 5 minutes before scanning again (remaining: ${formattedRemaining}).`
+        : `Ai efectuat mai mult de 10 scanări într-un minut. Pentru a preveni spam-ul, te rugăm să aștepți 5 minute înainte de o nouă scanare (rămas: ${formattedRemaining}).`
+    );
+  };
 
-    const updated = [newReport, ...reports];
-    setReports(updated);
-    saveReportsToStorage(updated);
-    setPendingCapture(null);
+  const cancelAnalyzing = () => {
+    EcoHaptics.tap('light');
+    analyzeSeqRef.current += 1;
+    if (analyzeTimerRef.current !== null) {
+      window.clearTimeout(analyzeTimerRef.current);
+      analyzeTimerRef.current = null;
+    }
+    EcoHaptics.stopRamping();
+    setScanFlow({ type: 'idle' });
+  };
 
-    const nextAvailable = Math.max(0, updated.length * 10 + bonusPoints - spentPoints);
-    if (cloudKitConfig.enabled) {
-      setSyncState('connecting');
-      try {
-        await saveUserScoreToCloudKit(cloudKitConfig, activeUsername, nextAvailable);
-        setSyncState('synced');
-        showAlert('Blob', t.savedCloudKit);
-        return;
-      } catch {
-        setSyncState('error');
-      }
+  // Exact Swift HomeView.analyze(_:image:) flow
+  const handleCameraScanResult = (
+    analysisResult: MLAnalysisResult,
+    photoDataUrl?: string
+  ) => {
+    analyzeSeqRef.current += 1;
+    const seq = analyzeSeqRef.current;
+    if (analyzeTimerRef.current !== null) {
+      window.clearTimeout(analyzeTimerRef.current);
+      analyzeTimerRef.current = null;
     }
 
-    showAlert('Blob', t.saved);
+    setScanFlow({ type: 'analyzing' });
+
+    analyzeTimerRef.current = window.setTimeout(async () => {
+      analyzeTimerRef.current = null;
+      if (seq !== analyzeSeqRef.current) {
+        EcoHaptics.stopRamping();
+        return;
+      }
+
+      if (!analysisResult.hasDetection) {
+        EcoHaptics.stopRamping();
+        EcoHaptics.notification('warning');
+        setScanFlow({ type: 'noDetection', message: analysisResult.summary });
+        return;
+      }
+
+      const canProceed = ScanRateLimiter.recordScan();
+      if (!canProceed) {
+        EcoHaptics.stopRamping();
+        EcoHaptics.notification('warning');
+        setScanFlow({ type: 'idle' });
+        showCooldownAlert(ScanRateLimiter.formattedRemainingTime);
+        return;
+      }
+
+      const loc = await getCurrentLocation(language);
+      if (seq !== analyzeSeqRef.current) {
+        EcoHaptics.stopRamping();
+        return;
+      }
+
+      const reward = calculateScanReward(
+        reports,
+        { lat: loc.lat, lng: loc.lng },
+        analysisResult.detectedObjects,
+        language
+      );
+      const isSpamScan = reward.points === 0;
+      const now = Date.now();
+      const topLabel = analysisResult.detectedObjects[0]?.label;
+      const defaultTitle = topLabel
+        ? localizedTrashName(topLabel, language)
+        : `Scan #${reports.length + 1}`;
+
+      const newReport: Report = {
+        id: `${now}`,
+        score: analysisResult.estimatedPollutionScore,
+        title: defaultTitle,
+        date: new Date(now).toLocaleDateString(language === 'ro' ? 'ro-RO' : 'en-GB'),
+        timestamp: now,
+        place: loc.text,
+        lat: loc.lat,
+        lng: loc.lng,
+        category: analysisResult.category,
+        status: 'reported',
+        photoDataUrl: isSpamScan ? undefined : photoDataUrl,
+        ownerUsername: activeUsername,
+        pointsEarned: reward.points,
+        detectionResult: analysisResult.summary,
+        detectedLabels: analysisResult.detectedObjects.map((o) => o.label),
+        frequencyTitle: reward.title,
+        frequencyDescription: reward.description,
+      };
+
+      if (!isSpamScan) {
+        const updated = [newReport, ...reports];
+        setReports(updated);
+        saveReportsToStorage(updated);
+
+        const nextAvailable = Math.max(
+          0,
+          updated.reduce((sum, r) => sum + (r.pointsEarned ?? 10), 0) +
+            bonusPoints -
+            spentPoints
+        );
+        if (cloudKitConfig.enabled) {
+          setSyncState('connecting');
+          saveUserScoreToCloudKit(cloudKitConfig, activeUsername, nextAvailable)
+            .then(() => setSyncState('synced'))
+            .catch(() => setSyncState('error'));
+        }
+      }
+
+      EcoHaptics.stopRampingWithFinish();
+      setScanFlow({ type: 'result', report: newReport });
+    }, 800);
   };
 
   const handleDeleteReport = (id: string) => {
@@ -540,6 +742,7 @@ export default function App() {
       }
     }
 
+    EcoHaptics.playPaymentSuccessFeedback();
     return voucher;
   };
 
@@ -814,6 +1017,11 @@ export default function App() {
             isDark={isDark}
             partners={partners}
             onBackToApp={() => navigatePortal(false)}
+            onToggleTheme={() => {
+              const next: Appearance = isDark ? 'light' : 'dark';
+              setAppearance(next);
+              saveAppearanceToStorage(next);
+            }}
             onAuthenticated={handlePortalAuthenticated}
             onRegisterPartner={handleRegisterPartner}
           />
@@ -829,6 +1037,11 @@ export default function App() {
             onCreateReward={handleCreateReward}
             onUpdateReward={handleUpdateReward}
             onDeleteReward={handleDeleteReward}
+            onToggleTheme={() => {
+              const next: Appearance = isDark ? 'light' : 'dark';
+              setAppearance(next);
+              saveAppearanceToStorage(next);
+            }}
             onSignOut={handlePortalSignOut}
             onBackToApp={() => navigatePortal(false)}
           />
@@ -850,6 +1063,11 @@ export default function App() {
             onToggleRewardActive={handleToggleRewardActive}
             onSaveCloudKit={handleSaveCloudKit}
             onSyncNow={handleSyncNow}
+            onToggleTheme={() => {
+              const next: Appearance = isDark ? 'light' : 'dark';
+              setAppearance(next);
+              saveAppearanceToStorage(next);
+            }}
             onSignOut={handlePortalSignOut}
             onBackToApp={() => navigatePortal(false)}
           />
@@ -912,6 +1130,8 @@ export default function App() {
             <LoginView
               name={name}
               username={username}
+              passwordHash={passwordHash}
+              recoveryCodeHash={recoveryCodeHash}
               language={language}
               colors={colors}
               isDark={isDark}
@@ -920,12 +1140,21 @@ export default function App() {
                 setAuthenticated(true);
               }}
               onSwitchAccount={() => {
+                updateAccountVaultPoints(activeUsername, availablePoints, bonusPoints);
                 switchAccountStorage();
+                saveReportsToStorage([]);
+                saveBonusPoints(0);
                 removePasskey();
+                setReports([]);
+                setBonusPoints(0);
                 setAuthenticated(false);
                 setOnboarded(false);
                 setName('');
                 setUsername('');
+                setPasswordHash(undefined);
+                setRecoveryCodeHash(undefined);
+                setRecoveryCodePreview(undefined);
+                setAvatarDataUrl(undefined);
               }}
             />
           </div>
@@ -948,7 +1177,8 @@ export default function App() {
                   availablePoints={availablePoints}
                   colors={colors}
                   isDark={isDark}
-                  onOpenCamera={() => setCameraOpen(true)}
+                  onOpenCamera={() => setScanFlow({ type: 'capturing' })}
+                  onCooldownAlert={showCooldownAlert}
                   onOpenZones={() => setActiveSheet('zones')}
                   onOpenTrend={() => setActiveSheet('trend')}
                   onShowPoints={() => setTab('rewards')}
@@ -1010,6 +1240,7 @@ export default function App() {
                   onOpenZones={() => setActiveSheet('zones')}
                   onOpenPoints={() => setTab('rewards')}
                   onOpenTrend={() => setActiveSheet('trend')}
+                  needsPasswordSetup={onboarded && !passwordHash}
                   onSignOut={() => {
                     setDialog({
                       title: t.signOut,
@@ -1037,6 +1268,7 @@ export default function App() {
                           label: t.delete,
                           variant: 'destructive',
                           onPress: () => {
+                            deleteAccountFromVault(activeUsername);
                             clearAllBlobStorage();
                             removePasskey();
                             setBonusPoints(0);
@@ -1045,6 +1277,9 @@ export default function App() {
                             setReports([]);
                             setName('');
                             setUsername('');
+                            setPasswordHash(undefined);
+                            setRecoveryCodeHash(undefined);
+                            setRecoveryCodePreview(undefined);
                             setAvatarDataUrl(undefined);
                             setTab('scan');
                           },
@@ -1064,6 +1299,7 @@ export default function App() {
                 className="blob-tab-bar"
                 value={tab}
                 onValueChange={(next) => {
+                  EcoHaptics.tap('light');
                   setFocusReportId(null);
                   setTab(next as Tab);
                 }}
@@ -1161,23 +1397,66 @@ export default function App() {
               />
             </div>
 
+            {/* Analyzing Floating Capsule Overlay (matching BlobIOS HomeView) */}
+            {scanFlow.type === 'analyzing' && (
+              <div
+                className="pointer-events-none fixed right-0 left-0 z-[1080] flex justify-center px-4"
+                style={{ bottom: 'calc(84px + env(safe-area-inset-bottom, 0px))' }}
+              >
+                <div
+                  className="pointer-events-auto flex items-center gap-[10px] rounded-full border px-[16px] py-[10px] backdrop-blur-xl"
+                  style={{
+                    backgroundColor: isDark
+                      ? 'rgba(30, 30, 34, 0.86)'
+                      : 'rgba(255, 255, 255, 0.88)',
+                    borderColor: colors.border,
+                    boxShadow: isDark
+                      ? '0 8px 28px rgba(0, 0, 0, 0.5)'
+                      : '0 8px 24px rgba(0, 0, 0, 0.12)',
+                  }}
+                >
+                  <Loader2 size={16} color={GREEN} className="animate-spin shrink-0" />
+                  <span className="text-[14px] font-semibold" style={{ color: colors.text }}>
+                    {language === 'en' ? 'Analyzing area…' : 'Se analizează zona…'}
+                  </span>
+                  <div
+                    className="h-[16px] w-[1px]"
+                    style={{ backgroundColor: colors.border }}
+                  />
+                  <button
+                    type="button"
+                    onClick={cancelAnalyzing}
+                    className="text-[13px] font-semibold transition-opacity active:opacity-60"
+                    style={{ color: '#007AFF' }}
+                  >
+                    {t.cancel}
+                  </button>
+                </div>
+              </div>
+            )}
+
             <CameraModal
-              open={cameraOpen}
+              open={scanFlow.type === 'capturing'}
               language={language}
-              onClose={() => setCameraOpen(false)}
-              onCaptured={(capture) => {
-                setCameraOpen(false);
-                setPendingCapture(capture);
-              }}
+              onClose={() => setScanFlow({ type: 'idle' })}
+              onScanResult={handleCameraScanResult}
             />
 
             <ResultSheetModal
-              pendingCapture={pendingCapture}
+              report={scanFlow.type === 'result' ? scanFlow.report : null}
+              ecoScore={liveEcoScore}
               language={language}
               colors={colors}
               isDark={isDark}
-              onSave={handleSaveReport}
-              onClose={() => setPendingCapture(null)}
+              onClose={() => setScanFlow({ type: 'idle' })}
+            />
+
+            <NoDetectionSheetModal
+              message={scanFlow.type === 'noDetection' ? scanFlow.message : null}
+              language={language}
+              colors={colors}
+              isDark={isDark}
+              onClose={() => setScanFlow({ type: 'idle' })}
             />
           </>
         )}
@@ -1211,6 +1490,74 @@ export default function App() {
             setFocusReportId(id);
             setTab('map');
           }}
+          recoveryCodePreview={recoveryCodePreview}
+          needsPasswordSetup={onboarded && !passwordHash}
+          onSetLegacyPassword={
+            onboarded && !passwordHash
+              ? async (newPassword: string) => {
+                  const recCode = generateRecoveryCode();
+                  const [pwHash, recHash] = await Promise.all([
+                    hashSecretPBKDF2(newPassword),
+                    hashSecretPBKDF2(recCode),
+                  ]);
+                  setPasswordHash(pwHash);
+                  setRecoveryCodeHash(recHash);
+                  setRecoveryCodePreview(recCode);
+
+                  const updatedProfile = {
+                    firstName: name || activeUsername,
+                    username: activeUsername,
+                    passwordHash: pwHash,
+                    recoveryCodeHash: recHash,
+                    recoveryCodePreview: recCode,
+                    avatarDataUrl,
+                    language,
+                    bonusPoints,
+                    createdAt: Date.now(),
+                  };
+                  saveProfileToStorage(updatedProfile);
+                  saveAccountToVault({
+                    username: activeUsername,
+                    displayName: name || activeUsername,
+                    passwordHash: pwHash,
+                    recoveryCodeHash: recHash,
+                    recoveryCodePreview: recCode,
+                    availablePoints,
+                    bonusPoints,
+                    updatedAt: Date.now(),
+                  });
+                  if (cloudKitConfig.enabled && activeUsername) {
+                    await upgradeLegacyAccountCredentials(cloudKitConfig, {
+                      username: activeUsername,
+                      displayName: name || activeUsername,
+                      passwordHash: pwHash,
+                      recoveryCodeHash: recHash,
+                      score: availablePoints,
+                    }).catch(() => {});
+                  }
+                }
+              : undefined
+          }
+          onCopyTransferToken={
+            onboarded && passwordHash
+              ? async () => {
+                  try {
+                    const token = await createOfflineTransferToken({
+                      username: activeUsername,
+                      displayName: name || activeUsername,
+                      passwordHash,
+                      recoveryCodeHash,
+                      availablePoints,
+                      redemptions,
+                    });
+                    await navigator.clipboard?.writeText(token);
+                    return true;
+                  } catch {
+                    return false;
+                  }
+                }
+              : undefined
+          }
           onDeleteAccount={
             onboarded
               ? () => {
@@ -1222,6 +1569,7 @@ export default function App() {
                         label: t.delete,
                         variant: 'destructive',
                         onPress: () => {
+                          deleteAccountFromVault(activeUsername);
                           clearAllBlobStorage();
                           removePasskey();
                           setBonusPoints(0);
@@ -1230,6 +1578,9 @@ export default function App() {
                           setReports([]);
                           setName('');
                           setUsername('');
+                          setPasswordHash(undefined);
+                          setRecoveryCodeHash(undefined);
+                          setRecoveryCodePreview(undefined);
                           setAvatarDataUrl(undefined);
                           setTab('scan');
                         },

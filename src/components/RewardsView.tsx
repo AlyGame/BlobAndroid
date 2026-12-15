@@ -1,16 +1,18 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Bike,
   Building2,
   CheckCircle2,
   Cloud,
   Coffee,
+  ImagePlus,
   Leaf,
   LogOut,
   Plus,
   ShoppingBag,
   Ticket,
   Trash2,
+  X,
 } from 'lucide-react';
 import { Button, Input, SegmentedControl, Select, Sheet } from 'glisse';
 import { copy, GREEN } from '../copy';
@@ -29,6 +31,7 @@ import {
   hashPassword,
   verifyPartnerCredentials,
 } from '../services/cloudkit';
+import { compressRewardImageFile, sanitizeImageUrl } from '../utils/image';
 import { StarCircleIcon } from './BlobIcons';
 
 type Props = {
@@ -106,8 +109,10 @@ export function RewardsView({
   const [offerPoints, setOfferPoints] = useState('25');
   const [offerStock, setOfferStock] = useState('');
   const [offerCategory, setOfferCategory] = useState<RewardCategory>('food');
+  const [offerImageUrl, setOfferImageUrl] = useState('');
   const [offerUploading, setOfferUploading] = useState(false);
   const [offerSuccess, setOfferSuccess] = useState(false);
+  const offerImageInputRef = useRef<HTMLInputElement>(null);
 
   const activeRewards = useMemo(
     () =>
@@ -222,6 +227,18 @@ export function RewardsView({
     }
   };
 
+  const handleSelectOfferImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const compressed = await compressRewardImageFile(file);
+      setOfferImageUrl(compressed);
+    } catch {
+      // ignore invalid image
+    }
+  };
+
   const handleUploadOffer = async (e: React.FormEvent) => {
     e.preventDefault();
     if (portalSession?.role !== 'partner' || !portalSession.partnerId) return;
@@ -242,6 +259,7 @@ export function RewardsView({
         description:
           offerDesc.trim() ||
           (language === 'ro' ? 'Disponibil în locația partenerului.' : 'Redeemable at partner location.'),
+        imageUrl: sanitizeImageUrl(offerImageUrl),
         pointsCost: cost,
         stockLimit: parsedStock,
         category: offerCategory,
@@ -251,6 +269,7 @@ export function RewardsView({
       setOfferDesc('');
       setOfferPoints('25');
       setOfferStock('');
+      setOfferImageUrl('');
       setOfferSuccess(true);
     } finally {
       setOfferUploading(false);
@@ -363,70 +382,86 @@ export function RewardsView({
                 reward.stockLimit !== undefined
                   ? Math.max(0, reward.stockLimit - reward.redemptionCount)
                   : null;
+              const safeImg = sanitizeImageUrl(reward.imageUrl);
 
               return (
                 <div
                   key={reward.id}
-                  className="flex flex-col gap-[12px] rounded-[22px] border p-[16px] shadow-[0_4px_20px_rgba(0,0,0,0.045)]"
+                  className="overflow-hidden rounded-[22px] border shadow-[0_4px_20px_rgba(0,0,0,0.045)]"
                   style={{ backgroundColor: colors.surface, borderColor: colors.border }}
                 >
-                  <div className="flex items-start gap-[12px]">
-                    <div
-                      className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-[13px]"
-                      style={{
-                        backgroundColor: isDark ? 'rgba(40, 205, 65, 0.16)' : '#E6F8EC',
-                      }}
-                    >
-                      <CategoryIcon category={reward.category} color={GREEN} />
+                  {safeImg && (
+                    <div className="relative h-[148px] w-full overflow-hidden bg-black/5 dark:bg-white/5">
+                      <img
+                        src={safeImg}
+                        alt={reward.title}
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-cover"
+                      />
                     </div>
+                  )}
 
-                    <div className="min-w-0 flex-1">
-                      <div
-                        className="truncate text-[12.5px] font-medium"
-                        style={{ color: colors.secondary }}
-                      >
-                        {reward.partnerName}
-                        {remainingStock !== null ? ` · ${remainingStock} left` : ''}
+                  <div className="flex flex-col gap-[12px] p-[16px]">
+                    <div className="flex items-start gap-[12px]">
+                      {!safeImg && (
+                        <div
+                          className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-[13px]"
+                          style={{
+                            backgroundColor: isDark ? 'rgba(40, 205, 65, 0.16)' : '#E6F8EC',
+                          }}
+                        >
+                          <CategoryIcon category={reward.category} color={GREEN} />
+                        </div>
+                      )}
+
+                      <div className="min-w-0 flex-1">
+                        <div
+                          className="truncate text-[12.5px] font-medium"
+                          style={{ color: colors.secondary }}
+                        >
+                          {reward.partnerName}
+                          {remainingStock !== null ? ` · ${remainingStock} left` : ''}
+                        </div>
+                        <h3
+                          className="mt-[1px] text-[16px] leading-snug font-semibold"
+                          style={{ color: colors.text }}
+                        >
+                          {reward.title}
+                        </h3>
+                        <p
+                          className="mt-[3px] text-[13.5px] leading-[1.35]"
+                          style={{ color: colors.secondary }}
+                        >
+                          {reward.description}
+                        </p>
                       </div>
-                      <h3
-                        className="mt-[1px] text-[16px] leading-snug font-semibold"
-                        style={{ color: colors.text }}
-                      >
-                        {reward.title}
-                      </h3>
-                      <p
-                        className="mt-[3px] text-[13.5px] leading-[1.35]"
-                        style={{ color: colors.secondary }}
-                      >
-                        {reward.description}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div
-                    className="flex items-center justify-between gap-[10px] border-t pt-[12px]"
-                    style={{ borderColor: colors.border }}
-                  >
-                    <div className="flex min-w-0 items-center gap-[6px]">
-                      <StarCircleIcon size={18} bgColor={canAfford ? GREEN : '#8E8E93'} />
-                      <span
-                        className="tabular-nums whitespace-nowrap text-[15px] font-bold"
-                        style={{ color: canAfford ? colors.text : colors.secondary }}
-                      >
-                        {reward.pointsCost} {t.points}
-                      </span>
                     </div>
 
-                    <Button
-                      type="button"
-                      variant={canAfford ? 'filled' : 'glass'}
-                      tint={canAfford ? GREEN : undefined}
-                      size="md"
-                      className="shrink-0 whitespace-nowrap"
-                      onClick={() => openConfirmSheet(reward)}
+                    <div
+                      className="flex items-center justify-between gap-[10px] border-t pt-[12px]"
+                      style={{ borderColor: colors.border }}
                     >
-                      {t.redeem}
-                    </Button>
+                      <div className="flex min-w-0 items-center gap-[6px]">
+                        <StarCircleIcon size={18} bgColor={canAfford ? GREEN : '#8E8E93'} />
+                        <span
+                          className="tabular-nums whitespace-nowrap text-[15px] font-bold"
+                          style={{ color: canAfford ? colors.text : colors.secondary }}
+                        >
+                          {reward.pointsCost} {t.points}
+                        </span>
+                      </div>
+
+                      <Button
+                        type="button"
+                        variant={canAfford ? 'filled' : 'glass'}
+                        tint={canAfford ? GREEN : undefined}
+                        size="md"
+                        className="shrink-0 whitespace-nowrap"
+                        onClick={() => openConfirmSheet(reward)}
+                      >
+                        {t.redeem}
+                      </Button>
+                    </div>
                   </div>
                 </div>
               );
@@ -446,50 +481,64 @@ export function RewardsView({
               {t.noVouchersYet}
             </div>
           ) : (
-            redemptions.map((item) => (
-              <div
-                key={item.id}
-                className="flex items-center gap-[12px] rounded-[22px] border p-[16px] shadow-[0_4px_20px_rgba(0,0,0,0.045)]"
-                style={{ backgroundColor: colors.surface, borderColor: colors.border }}
-              >
+            redemptions.map((item) => {
+              const matchedRewardImg = sanitizeImageUrl(
+                rewards.find((r) => r.id === item.rewardId)?.imageUrl
+              );
+              return (
                 <div
-                  className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-[13px]"
-                  style={{
-                    backgroundColor: isDark ? 'rgba(40, 205, 65, 0.16)' : '#E6F8EC',
-                  }}
+                  key={item.id}
+                  className="flex items-center gap-[12px] rounded-[22px] border p-[16px] shadow-[0_4px_20px_rgba(0,0,0,0.045)]"
+                  style={{ backgroundColor: colors.surface, borderColor: colors.border }}
                 >
-                  <Ticket size={20} color={GREEN} />
-                </div>
+                  {matchedRewardImg ? (
+                    <img
+                      src={matchedRewardImg}
+                      alt={item.rewardTitle}
+                      referrerPolicy="no-referrer"
+                      className="h-[46px] w-[46px] shrink-0 rounded-[13px] object-cover"
+                    />
+                  ) : (
+                    <div
+                      className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-[13px]"
+                      style={{
+                        backgroundColor: isDark ? 'rgba(40, 205, 65, 0.16)' : '#E6F8EC',
+                      }}
+                    >
+                      <Ticket size={20} color={GREEN} />
+                    </div>
+                  )}
 
-                <div className="min-w-0 flex-1">
-                  <div
-                    className="truncate text-[12.5px]"
+                  <div className="min-w-0 flex-1">
+                    <div
+                      className="truncate text-[12.5px]"
+                      style={{ color: colors.secondary }}
+                    >
+                      {item.partnerName} · {new Date(item.redeemedAt).toLocaleDateString()}
+                    </div>
+                    <div
+                      className="truncate text-[15.5px] font-semibold"
+                      style={{ color: colors.text }}
+                    >
+                      {item.rewardTitle}
+                    </div>
+                    <div
+                      className="mt-[4px] font-mono text-[13px] font-bold tracking-wider"
+                      style={{ color: GREEN }}
+                    >
+                      {item.code}
+                    </div>
+                  </div>
+
+                  <span
+                    className="tabular-nums text-[13px] font-semibold"
                     style={{ color: colors.secondary }}
                   >
-                    {item.partnerName} · {new Date(item.redeemedAt).toLocaleDateString()}
-                  </div>
-                  <div
-                    className="truncate text-[15.5px] font-semibold"
-                    style={{ color: colors.text }}
-                  >
-                    {item.rewardTitle}
-                  </div>
-                  <div
-                    className="mt-[4px] font-mono text-[13px] font-bold tracking-wider"
-                    style={{ color: GREEN }}
-                  >
-                    {item.code}
-                  </div>
+                    -{item.pointsCost}
+                  </span>
                 </div>
-
-                <span
-                  className="tabular-nums text-[13px] font-semibold"
-                  style={{ color: colors.secondary }}
-                >
-                  -{item.pointsCost}
-                </span>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       )}
@@ -508,27 +557,40 @@ export function RewardsView({
           const canAfford = availablePoints >= selectedReward.pointsCost;
           const missing = selectedReward.pointsCost - availablePoints;
           const remainingAfter = Math.max(0, availablePoints - selectedReward.pointsCost);
+          const selectedImg = sanitizeImageUrl(selectedReward.imageUrl);
 
           return (
             <div className="flex flex-col gap-[14px] pb-[8px]">
               <div
-                className="flex items-center gap-[12px] rounded-[20px] p-[14px] shadow-[0_2px_10px_rgba(0,0,0,0.045)]"
+                className="overflow-hidden rounded-[20px] shadow-[0_2px_10px_rgba(0,0,0,0.045)]"
                 style={{
                   backgroundColor: cardSurface,
                 }}
               >
-                <div
-                  className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-[12px]"
-                  style={{ backgroundColor: 'rgba(40, 205, 65, 0.14)' }}
-                >
-                  <CategoryIcon category={selectedReward.category} color={GREEN} />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="text-[12.5px]" style={{ color: colors.secondary }}>
-                    {selectedReward.partnerName}
-                  </div>
-                  <div className="text-[16px] font-semibold" style={{ color: colors.text }}>
-                    {selectedReward.title}
+                {selectedImg && (
+                  <img
+                    src={selectedImg}
+                    alt={selectedReward.title}
+                    referrerPolicy="no-referrer"
+                    className="h-[132px] w-full object-cover"
+                  />
+                )}
+                <div className="flex items-center gap-[12px] p-[14px]">
+                  {!selectedImg && (
+                    <div
+                      className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-[12px]"
+                      style={{ backgroundColor: 'rgba(40, 205, 65, 0.14)' }}
+                    >
+                      <CategoryIcon category={selectedReward.category} color={GREEN} />
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[12.5px]" style={{ color: colors.secondary }}>
+                      {selectedReward.partnerName}
+                    </div>
+                    <div className="text-[16px] font-semibold" style={{ color: colors.text }}>
+                      {selectedReward.title}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -856,6 +918,45 @@ export function RewardsView({
                   />
                 </div>
 
+                {/* Reward Image Upload & Preview */}
+                <div className="flex flex-col gap-[8px]">
+                  <input
+                    ref={offerImageInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => void handleSelectOfferImage(e)}
+                  />
+                  {sanitizeImageUrl(offerImageUrl) ? (
+                    <div className="relative overflow-hidden rounded-[12px] border" style={{ borderColor: colors.border }}>
+                      <img
+                        src={sanitizeImageUrl(offerImageUrl)}
+                        alt={offerTitle || t.rewardImageLabel}
+                        referrerPolicy="no-referrer"
+                        className="h-[112px] w-full object-cover"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setOfferImageUrl('')}
+                        aria-label={t.rewardImageRemove}
+                        className="absolute top-[6px] right-[6px] flex h-[26px] w-[26px] items-center justify-center rounded-full bg-black/65 text-white"
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => offerImageInputRef.current?.click()}
+                      className="flex h-[54px] w-full items-center justify-center gap-[8px] rounded-[12px] border border-dashed text-[13px] font-medium transition-opacity hover:opacity-80"
+                      style={{ borderColor: colors.border, color: colors.secondary }}
+                    >
+                      <ImagePlus size={16} color={GREEN} />
+                      <span>{t.rewardImageUpload}</span>
+                    </button>
+                  )}
+                </div>
+
                 {offerSuccess && (
                   <div className="flex items-center gap-[6px] text-[12.5px] font-semibold" style={{ color: GREEN }}>
                     <CheckCircle2 size={14} />
@@ -882,30 +983,41 @@ export function RewardsView({
                   <div className="px-[4px] text-[12px] font-semibold uppercase tracking-[0.4px]" style={{ color: colors.secondary }}>
                     {t.manageBusinessOffers} ({partnerOffers.length})
                   </div>
-                  {partnerOffers.map((item) => (
-                    <div
-                      key={item.id}
-                      className="flex items-center justify-between gap-[10px] rounded-[16px] px-[13px] py-[10px]"
-                      style={{ backgroundColor: cardSurface }}
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-[14px] font-semibold" style={{ color: colors.text }}>
-                          {item.title}
-                        </div>
-                        <div className="text-[12px]" style={{ color: colors.secondary }}>
-                          {item.pointsCost} {t.pts} · {item.redemptionCount} {t.spentLabel}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => void onDeleteOffer(item.id)}
-                        aria-label={t.deleteReward}
-                        className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full text-[#FF3B30] hover:bg-black/5"
+                  {partnerOffers.map((item) => {
+                    const thumb = sanitizeImageUrl(item.imageUrl);
+                    return (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between gap-[10px] rounded-[16px] px-[13px] py-[10px]"
+                        style={{ backgroundColor: cardSurface }}
                       >
-                        <Trash2 size={15} />
-                      </button>
-                    </div>
-                  ))}
+                        {thumb && (
+                          <img
+                            src={thumb}
+                            alt={item.title}
+                            referrerPolicy="no-referrer"
+                            className="h-[38px] w-[46px] shrink-0 rounded-[9px] object-cover"
+                          />
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-[14px] font-semibold" style={{ color: colors.text }}>
+                            {item.title}
+                          </div>
+                          <div className="text-[12px]" style={{ color: colors.secondary }}>
+                            {item.pointsCost} {t.pts} · {item.redemptionCount} {t.spentLabel}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void onDeleteOffer(item.id)}
+                          aria-label={t.deleteReward}
+                          className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full text-[#FF3B30] hover:bg-black/5"
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
 

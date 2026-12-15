@@ -17,6 +17,11 @@ export type Report = {
   status?: ReportStatus;
   cleanedAt?: number;
   cleanedBy?: string;
+  pointsEarned?: number;
+  detectionResult?: string;
+  detectedLabels?: string[];
+  frequencyTitle?: string;
+  frequencyDescription?: string;
 };
 
 export type Tab = 'scan' | 'map' | 'rewards' | 'profile';
@@ -73,6 +78,8 @@ export type UserProfile = {
   firstName: string;
   username: string;
   passwordHash?: string;
+  recoveryCodeHash?: string;
+  recoveryCodePreview?: string;
   avatarDataUrl?: string;
   language: Language;
   referredBy?: string;
@@ -105,6 +112,7 @@ export type Reward = {
   partnerName: string;
   title: string;
   description: string;
+  imageUrl?: string;
   pointsCost: number;
   category: RewardCategory;
   active: boolean;

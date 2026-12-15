@@ -3,8 +3,11 @@ import {
   AlertCircle,
   ArrowRight,
   Cloud,
+  Eye,
+  EyeOff,
   Fingerprint,
   Loader2,
+  Lock,
   ShieldCheck,
   UserPlus,
 } from 'lucide-react';
@@ -15,11 +18,14 @@ import {
   isPasskeyRegistered,
   registerPasskey,
 } from '../services/passkey';
+import { verifySecretHash } from '../services/cloudkit';
 import { getAssetUrl } from '../utils/platform';
 
 type Props = {
   name: string;
   username: string;
+  passwordHash?: string;
+  recoveryCodeHash?: string;
   language: Language;
   colors: ThemeColors;
   isDark: boolean;
@@ -30,6 +36,8 @@ type Props = {
 export function LoginView({
   name,
   username,
+  passwordHash,
+  recoveryCodeHash,
   language,
   colors,
   isDark,
@@ -39,6 +47,8 @@ export function LoginView({
   const t = copy[language];
   const [isAuthenticating, setIsAuthenticating] = useState(false);
   const [isPasskeyProcessing, setIsPasskeyProcessing] = useState(false);
+  const [passwordInput, setPasswordInput] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
 
@@ -46,6 +56,7 @@ export function LoginView({
   const displayName = name.trim() || cleanUsername;
   const avatarInitial = displayName.charAt(0).toUpperCase() || 'B';
   const hasPasskey = isPasskeyRegistered(cleanUsername);
+  const requiresPassword = Boolean(passwordHash || recoveryCodeHash);
 
   useEffect(() => {
     const id = window.requestAnimationFrame(() => setMounted(true));
@@ -75,13 +86,42 @@ export function LoginView({
     }
   };
 
-  const handleQuickSignIn = () => {
-    setIsAuthenticating(true);
+  const handlePasswordUnlock = async (e: React.FormEvent) => {
+    e.preventDefault();
     setErrorMessage(null);
-    window.setTimeout(() => {
-      setIsAuthenticating(false);
+
+    if (!requiresPassword) {
+      setIsAuthenticating(true);
+      window.setTimeout(() => {
+        setIsAuthenticating(false);
+        onSuccess();
+      }, 150);
+      return;
+    }
+
+    if (!passwordInput.trim()) {
+      setErrorMessage(t.invalidAccountPassword);
+      return;
+    }
+
+    setIsAuthenticating(true);
+    try {
+      const okPw = passwordHash
+        ? await verifySecretHash(passwordInput, passwordHash)
+        : false;
+      const okRec =
+        !okPw && recoveryCodeHash
+          ? await verifySecretHash(passwordInput.trim().toUpperCase(), recoveryCodeHash)
+          : false;
+
+      if (!okPw && !okRec) {
+        setErrorMessage(t.invalidAccountPassword);
+        return;
+      }
       onSuccess();
-    }, 150);
+    } finally {
+      setIsAuthenticating(false);
+    }
   };
 
   return (
@@ -126,13 +166,13 @@ export function LoginView({
           {t.hello}{' '}
           <span className="font-semibold" style={{ color: GREEN }}>
             {displayName}
-          </span>{' '}
-          👋
+          </span>
         </p>
 
         {/* Glass Login Card */}
-        <div
-          className="mt-[28px] flex w-full flex-col gap-[16px] rounded-[24px] border p-[20px] backdrop-blur-xl"
+        <form
+          onSubmit={handlePasswordUnlock}
+          className="mt-[28px] flex w-full flex-col gap-[14px] rounded-[24px] border p-[20px] backdrop-blur-xl"
           style={{
             backgroundColor: isDark ? 'rgba(28, 28, 30, 0.85)' : 'rgba(255, 255, 255, 0.88)',
             borderColor: colors.border,
@@ -179,33 +219,48 @@ export function LoginView({
             </span>
           </div>
 
-          {/* Passkey / Face ID Button */}
-          <button
-            type="button"
-            disabled={isPasskeyProcessing || isAuthenticating}
-            onClick={() => void handlePasskey()}
-            className="flex h-[52px] w-full items-center justify-center gap-[10px] rounded-[14px] text-[16px] font-semibold text-white transition-transform active:scale-[0.98] disabled:opacity-60"
-            style={{
-              background: 'linear-gradient(135deg, #1E90FF 0%, #2C6AE6 100%)',
-              boxShadow: '0 6px 18px rgba(30, 120, 240, 0.34)',
-            }}
-          >
-            {isPasskeyProcessing ? (
-              <Loader2 size={19} className="animate-spin" />
-            ) : (
-              <>
-                <Fingerprint size={19} />
-                <span>{hasPasskey ? t.unlockFaceId : t.enableFaceId}</span>
-              </>
-            )}
-          </button>
+          {/* Password Verification Input (when account has password protection) */}
+          {requiresPassword && (
+            <div
+              className="flex min-h-[48px] items-center gap-[10px] rounded-[14px] border px-[14px]"
+              style={{
+                backgroundColor: isDark ? '#242426' : '#F6F6F9',
+                borderColor: colors.border,
+              }}
+            >
+              <Lock size={16} color={colors.secondary} className="shrink-0" />
+              <input
+                type={showPassword ? 'text' : 'password'}
+                value={passwordInput}
+                onChange={(e) => {
+                  setPasswordInput(e.target.value);
+                  setErrorMessage(null);
+                }}
+                placeholder={t.verifyPasswordLabel}
+                autoComplete="current-password"
+                className="w-full bg-transparent py-[10px] text-[15px] outline-none"
+                style={{ color: colors.text }}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((v) => !v)}
+                aria-label="Toggle password visibility"
+                className="opacity-60 hover:opacity-100"
+              >
+                {showPassword ? (
+                  <EyeOff size={16} color={colors.secondary} />
+                ) : (
+                  <Eye size={16} color={colors.secondary} />
+                )}
+              </button>
+            </div>
+          )}
 
-          {/* Quick Continue as @username */}
+          {/* Unlock with Password */}
           <button
-            type="button"
-            disabled={isPasskeyProcessing || isAuthenticating}
-            onClick={handleQuickSignIn}
-            className="flex h-[52px] w-full items-center justify-center gap-[8px] rounded-[14px] text-[16px] font-semibold text-white transition-transform active:scale-[0.98] disabled:opacity-60"
+            type="submit"
+            disabled={isPasskeyProcessing || isAuthenticating || (requiresPassword && !passwordInput.trim())}
+            className="flex h-[52px] w-full items-center justify-center gap-[8px] rounded-[14px] text-[16px] font-semibold text-white transition-transform active:scale-[0.98] disabled:opacity-50"
             style={{
               backgroundColor: GREEN,
               boxShadow: '0 6px 18px rgba(40, 205, 65, 0.28)',
@@ -215,10 +270,29 @@ export function LoginView({
               <Loader2 size={19} className="animate-spin" />
             ) : (
               <>
-                <span>
-                  {t.continueAs} @{cleanUsername}
-                </span>
+                <span>{t.continueAs}</span>
                 <ArrowRight size={17} strokeWidth={2.4} />
+              </>
+            )}
+          </button>
+
+          {/* Passkey / Face ID Button */}
+          <button
+            type="button"
+            disabled={isPasskeyProcessing || isAuthenticating}
+            onClick={() => void handlePasskey()}
+            className="flex h-[50px] w-full items-center justify-center gap-[10px] rounded-[14px] text-[15px] font-semibold text-white transition-transform active:scale-[0.98] disabled:opacity-60"
+            style={{
+              background: 'linear-gradient(135deg, #1E90FF 0%, #2C6AE6 100%)',
+              boxShadow: '0 6px 18px rgba(30, 120, 240, 0.28)',
+            }}
+          >
+            {isPasskeyProcessing ? (
+              <Loader2 size={18} className="animate-spin" />
+            ) : (
+              <>
+                <Fingerprint size={18} />
+                <span>{hasPasskey ? t.unlockFaceId : t.enableFaceId}</span>
               </>
             )}
           </button>
@@ -229,7 +303,7 @@ export function LoginView({
               <span>{errorMessage}</span>
             </div>
           )}
-        </div>
+        </form>
 
         {/* Switch Account / Create New Account */}
         <button

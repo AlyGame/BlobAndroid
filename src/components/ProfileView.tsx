@@ -7,6 +7,7 @@ import {
   HelpCircle,
   Lock,
   LogOut,
+  ShieldCheck,
   Star,
   Trash2,
   User,
@@ -35,6 +36,7 @@ type Props = {
   onOpenTrend: () => void;
   onSignOut: () => void;
   onDeleteAccount: () => void;
+  needsPasswordSetup?: boolean;
 };
 
 export function ProfileView({
@@ -57,6 +59,7 @@ export function ProfileView({
   onOpenTrend,
   onSignOut,
   onDeleteAccount,
+  needsPasswordSetup = false,
 }: Props) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const t = copy[language];
@@ -290,6 +293,39 @@ export function ProfileView({
           </button>
         </div>
       </div>
+
+      {needsPasswordSetup && (
+        <button
+          type="button"
+          onClick={onOpenPrivacy}
+          className="flex items-center gap-[12px] rounded-[20px] border p-[14px] text-left transition-transform active:scale-[0.985]"
+          style={{
+            backgroundColor: isDark ? 'rgba(40, 205, 65, 0.12)' : '#EEFBF1',
+            borderColor: 'rgba(40, 205, 65, 0.35)',
+          }}
+        >
+          <div
+            className="flex h-[36px] w-[36px] shrink-0 items-center justify-center rounded-[11px]"
+            style={{ backgroundColor: 'rgba(40, 205, 65, 0.18)', color: GREEN }}
+          >
+            <ShieldCheck size={18} />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="text-[14.5px] font-semibold" style={{ color: colors.text }}>
+              {t.legacyProtectTitle}
+            </div>
+            <div className="mt-[2px] text-[12px] leading-snug" style={{ color: colors.secondary }}>
+              {t.legacyProtectDesc}
+            </div>
+          </div>
+          <span
+            className="shrink-0 rounded-[10px] px-[10px] py-[6px] text-[12px] font-semibold text-white"
+            style={{ backgroundColor: GREEN }}
+          >
+            {t.legacyProtectAction}
+          </span>
+        </button>
+      )}
 
       {/* Grouped Settings Card */}
       <div
