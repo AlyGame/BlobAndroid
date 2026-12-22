@@ -4033,6 +4033,7 @@ struct MapView: View {
     @State private var selectedReport: EnvReport?
     @State private var selectedCluster: ClusteredReportPin?
     @State private var mapCameraDistance: Double = 3500
+    @State private var cachedPins: [ClusteredReportPin] = []
 
     // Căutare pe hartă (internă, nu afișată utilizatorului)
     @State private var searchText: String = ""
@@ -4059,39 +4060,48 @@ struct MapView: View {
         selectedReport != nil || selectedCluster != nil
     }
 
-    private func isOwnReport(_ report: EnvReport) -> Bool {
-        let u = model.username.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let uSafe = model.username.safePublicUsername.lowercased()
+    private func isOwnReport(
+        _ report: EnvReport,
+        normalizedUser: String,
+        normalizedSafeUser: String
+    ) -> Bool {
         let rU = report.username.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if u.isEmpty {
+        if normalizedUser.isEmpty {
             return rU == "eu" || rU.isEmpty
         }
-        return rU == u || (!uSafe.isEmpty && rU == uSafe)
+        return rU == normalizedUser || (!normalizedSafeUser.isEmpty && rU == normalizedSafeUser)
     }
 
-    // Clusterizare adaptivă optimizată — recalculată dinamic la schimbări de zoom
-    private var clusteredPins: [ClusteredReportPin] {
+    // Clusterizare adaptivă deterministă — recalculată doar când se schimbă datele, filtrul sau zoom-ul semnificativ
+    private func computeClusteredPins() -> [ClusteredReportPin] {
         var pins: [ClusteredReportPin] = []
         let effectiveDistance = max(400.0, mapCameraDistance)
-        // Scalare adaptivă: la zoom apropiat (<1km) clusterizează doar pinii foarte apropiați (<80m),
-        // iar pe măsură ce utilizatorul se depărtează, raza crește proporțional
         let clusterRadius: Double = max(60.0, min(100_000.0, effectiveDistance * 0.12))
+
+        let normalizedUser = model.username.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let normalizedSafeUser = model.username.safePublicUsername.lowercased()
 
         let sourceReports: [EnvReport]
         switch activeFilter {
         case .mine:
-            sourceReports = model.reports.filter { isOwnReport($0) }
+            sourceReports = model.reports.filter {
+                isOwnReport($0, normalizedUser: normalizedUser, normalizedSafeUser: normalizedSafeUser)
+            }
         case .community:
-            sourceReports = model.reports.filter { !isOwnReport($0) }
+            sourceReports = model.reports.filter {
+                !isOwnReport($0, normalizedUser: normalizedUser, normalizedSafeUser: normalizedSafeUser)
+            }
         case .all:
             sourceReports = model.reports
         }
 
-        // Grilă aproximată în metri, astfel fiecare raport este procesat o singură dată.
-        // Algoritmul anterior căuta vecini prin toată lista pentru fiecare pin (O(n²)).
         let latitudeCellSize = max(0.0005, clusterRadius / 111_000.0)
         var grid: [String: [EnvReport]] = [:]
+        grid.reserveCapacity(sourceReports.count)
+
         for report in sourceReports {
+            guard report.latitude.isFinite, report.longitude.isFinite,
+                  abs(report.latitude) <= 90, abs(report.longitude) <= 180 else { continue }
             let latitudeCell = Int(floor(report.latitude / latitudeCellSize))
             let longitudeScale = max(0.01, abs(cos(report.latitude * .pi / 180)))
             let longitudeCellSize = latitudeCellSize / longitudeScale
@@ -4100,13 +4110,28 @@ struct MapView: View {
             grid[key, default: []].append(report)
         }
 
-        for group in grid.values {
+        pins.reserveCapacity(grid.count)
+        for key in grid.keys.sorted() {
+            guard let rawGroup = grid[key], !rawGroup.isEmpty else { continue }
+            let group = rawGroup.sorted { $0.id.uuidString < $1.id.uuidString }
             guard let firstReport = group.first else { continue }
 
-            let avgLat = group.map(\.latitude).reduce(0, +) / Double(group.count)
-            let avgLon = group.map(\.longitude).reduce(0, +) / Double(group.count)
-            let avgScore = Int((group.map { Double($0.pollutionScore) }.reduce(0, +) / Double(group.count)).rounded())
-            let hasOwn = group.contains { isOwnReport($0) }
+            var latSum = 0.0
+            var lonSum = 0.0
+            var scoreSum = 0.0
+            var hasOwn = false
+            for report in group {
+                latSum += report.latitude
+                lonSum += report.longitude
+                scoreSum += Double(report.pollutionScore)
+                if !hasOwn && isOwnReport(report, normalizedUser: normalizedUser, normalizedSafeUser: normalizedSafeUser) {
+                    hasOwn = true
+                }
+            }
+            let countDouble = Double(group.count)
+            let avgLat = latSum / countDouble
+            let avgLon = lonSum / countDouble
+            let avgScore = Int((scoreSum / countDouble).rounded())
 
             pins.append(ClusteredReportPin(
                 id: group.count > 1 ? "cluster-\(firstReport.id.uuidString)-\(group.count)" : firstReport.id.uuidString,
@@ -4117,6 +4142,17 @@ struct MapView: View {
             ))
         }
         return pins
+    }
+
+    private func rebuildClusteredPins() {
+        let updated = computeClusteredPins()
+        cachedPins = updated
+
+        if let pinID = selectedPinID, !updated.contains(where: { $0.id == pinID }) {
+            selectedPinID = nil
+            selectedReport = nil
+            selectedCluster = nil
+        }
     }
 
     private var interactiveMap: some View {
@@ -4131,13 +4167,13 @@ struct MapView: View {
                 }
             }
 
-            ForEach(clusteredPins) { pin in
-                if pin.isCluster {
-                    MapCircle(center: pin.coordinate, radius: pin.outerRadius)
-                        .foregroundStyle(pin.zoneCircleColor.opacity(0.35))
-                        .mapOverlayLevel(level: .aboveRoads)
-                }
+            ForEach(cachedPins.filter(\.isCluster)) { pin in
+                MapCircle(center: pin.coordinate, radius: pin.outerRadius)
+                    .foregroundStyle(pin.zoneCircleColor.opacity(0.35))
+                    .mapOverlayLevel(level: .aboveRoads)
+            }
 
+            ForEach(cachedPins) { pin in
                 Annotation("", coordinate: pin.coordinate, anchor: .bottom) {
                     Group {
                         if pin.isCluster {
@@ -4166,82 +4202,71 @@ struct MapView: View {
         .mapControls {
             MapCompass()
         }
-        .contentMargins(.bottom, 24, for: .automatic)
+        .contentMargins(.bottom, 96, for: .automatic)
         .onMapCameraChange(frequency: .onEnd) { context in
-            mapCameraDistance = context.camera.distance
+            guard context.camera.distance.isFinite else { return }
+            let nextDistance = max(200.0, min(500_000.0, context.camera.distance))
+            guard abs(nextDistance - mapCameraDistance) / max(mapCameraDistance, 1.0) > 0.15 else {
+                return
+            }
+            mapCameraDistance = nextDistance
+            rebuildClusteredPins()
         }
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        ZStack(alignment: .top) {
+            interactiveMap
+                .ignoresSafeArea()
+                .clipped()
+
             HStack {
                 filterAndLegendCapsule
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 16)
             .padding(.top, 8)
-            .padding(.bottom, 8)
-
-            ZStack {
-            // Selected single Report Callout
-            if let report = selectedReport {
-                VStack {
-                    Spacer()
-                    ReportCallout(
-                        report: report,
-                        currentUsername: model.username
-                    ) {
-                        withAnimation(Eco.Motion.standard) {
-                            selectedReport = nil
-                            selectedPinID = nil
-                        }
-                    }
-                    .padding(.horizontal, Eco.Spacing.xl)
-                    .padding(.bottom, 94)
-                    .transition(.asymmetric(
-                        insertion: .scale(scale: 0.88).combined(with: .opacity).combined(with: .move(edge: .bottom)),
-                        removal: .scale(scale: 0.92).combined(with: .opacity)
-                    ))
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .zIndex(100)
-            }
-
-            // Cluster Callout Bubble
-            if let cluster = selectedCluster {
-                VStack {
-                    Spacer()
-                    ClusterCallout(
-                        pin: cluster,
-                        currentUsername: model.username
-                    ) {
-                        withAnimation(Eco.Motion.standard) {
-                            selectedCluster = nil
-                            selectedPinID = nil
-                        }
-                    } onExpand: { report in
-                        withAnimation(Eco.Motion.standard) {
-                            selectedCluster = nil
-                            selectedReport = report
-                        }
-                    }
-                    .padding(.horizontal, Eco.Spacing.xl)
-                    .padding(.bottom, 94)
-                    .transition(.asymmetric(
-                        insertion: .scale(scale: 0.88).combined(with: .opacity).combined(with: .move(edge: .bottom)),
-                        removal: .scale(scale: 0.92).combined(with: .opacity)
-                    ))
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .zIndex(100)
-            }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .zIndex(20)
         }
-        // Butonul de reorientare/locație (FAB)
-        .background {
-            interactiveMap
-                .ignoresSafeArea()
+        .overlay(alignment: .bottom) {
+            if let report = selectedReport {
+                ReportCallout(
+                    report: report,
+                    currentUsername: model.username
+                ) {
+                    withAnimation(Eco.Motion.standard) {
+                        selectedReport = nil
+                        selectedPinID = nil
+                    }
+                }
+                .padding(.horizontal, Eco.Spacing.xl)
+                .padding(.bottom, 94)
+                .transition(.asymmetric(
+                    insertion: .scale(scale: 0.88).combined(with: .opacity).combined(with: .move(edge: .bottom)),
+                    removal: .scale(scale: 0.92).combined(with: .opacity)
+                ))
+            } else if let cluster = selectedCluster {
+                ClusterCallout(
+                    pin: cluster,
+                    currentUsername: model.username
+                ) {
+                    withAnimation(Eco.Motion.standard) {
+                        selectedCluster = nil
+                        selectedPinID = nil
+                    }
+                } onExpand: { report in
+                    withAnimation(Eco.Motion.standard) {
+                        selectedCluster = nil
+                        selectedReport = report
+                    }
+                }
+                .padding(.horizontal, Eco.Spacing.xl)
+                .padding(.bottom, 94)
+                .transition(.asymmetric(
+                    insertion: .scale(scale: 0.88).combined(with: .opacity).combined(with: .move(edge: .bottom)),
+                    removal: .scale(scale: 0.92).combined(with: .opacity)
+                ))
+            }
         }
         .overlay(alignment: .bottomTrailing) {
             MapLocationGlassButton(
@@ -4267,8 +4292,7 @@ struct MapView: View {
                 selectedCluster = nil
                 return
             }
-            let currentPins = clusteredPins
-            guard let pin = currentPins.first(where: { $0.id == pinID }) else { return }
+            guard let pin = cachedPins.first(where: { $0.id == pinID }) else { return }
             Eco.Haptics.tap(.light)
             withAnimation(Eco.Motion.standard) {
                 if pin.isCluster {
@@ -4280,7 +4304,17 @@ struct MapView: View {
                 }
             }
         }
+        .onChange(of: activeFilter) { _, _ in
+            rebuildClusteredPins()
+        }
+        .onChange(of: model.reports) { _, _ in
+            rebuildClusteredPins()
+        }
+        .onChange(of: model.username) { _, _ in
+            rebuildClusteredPins()
+        }
         .onAppear {
+            rebuildClusteredPins()
             LocationManager.shared.requestPermission()
         }
     }
@@ -8322,9 +8356,7 @@ struct ContentView: View {
                     .preferredColorScheme(AppTheme(rawValue: storedTheme)?.colorScheme)
                     .environment(model)
                     .background(Color(uiColor: .systemBackground).ignoresSafeArea())
-
-                    VStack {
-                        Spacer()
+                    .overlay(alignment: .bottom) {
                         HStack(spacing: 4) {
                             floatingTab(title: isEnglish ? "Scan" : "Scanare", icon: "viewfinder", tab: .home)
                             floatingTab(title: isEnglish ? "Map" : "Hartă", icon: "map.fill", tab: .map)
@@ -8339,8 +8371,10 @@ struct ContentView: View {
                         .shadow(color: .black.opacity(0.11), radius: 22, x: 0, y: 8)
                         .padding(.horizontal, 52)
                         .padding(.bottom, 8)
+                        .environment(model)
+                        .allowsHitTesting(true)
+                        .zIndex(1000)
                     }
-                    .environment(model)
 
                     if let req = model.newFriendRequestBanner {
                         InAppFriendRequestBanner(
@@ -8362,7 +8396,7 @@ struct ContentView: View {
                             }
                         )
                         .transition(.move(edge: .top).combined(with: .opacity))
-                        .zIndex(999)
+                        .zIndex(1001)
                     }
                 }
                 .task {
@@ -8444,7 +8478,7 @@ struct ContentView: View {
         let isSelected = selectedTab == tab
         return Button {
             Eco.Haptics.tap(.light)
-            withAnimation(Eco.Motion.standard) { selectedTab = tab }
+            selectedTab = tab
         } label: {
             VStack(spacing: 4) {
                 Image(systemName: icon)

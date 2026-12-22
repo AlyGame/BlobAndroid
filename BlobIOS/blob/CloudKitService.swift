@@ -438,28 +438,64 @@ final class CloudKitService: ObservableObject {
     }
 
     private static let prohibitedSubstrings: [String] = [
-        "hitler", "adolf", "adolph", "stalin", "lenin", "ceausescu", "mussolini",
-        "goebbels", "himmler", "goering", "goring", "heydrich", "eichmann", "mengele",
-        "antonescu", "codreanu", "maozedong", "polpot", "cheguevara", "karlmarx",
-        "kimjong", "pinochet", "gheorghiudej", "anapauker", "waffenss", "thirdreich",
-        "neonazi", "nazi", "nazism", "fascist", "fascism", "comunist", "communist",
-        "comunism", "communism", "bolsevic", "bolshevik", "bolshevism", "gulag",
-        "holocaust", "auschwitz", "svastika", "svastica", "swastika", "gestapo",
-        "fuhrer", "fuehrer", "siegheil", "heilhitler", "totenkopf", "ironguard",
-        "antisemit", "pogrom", "kuklux", "komsomol", "utecist", "marxist", "marxism",
-        "leninist", "leninism", "stalinist", "stalinism", "trotsky", "trotki",
-        "brezhnev", "brejnev", "khrushchev", "hrusciov", "gorbachev", "gorbaciov",
-        "securist", "nkvd", "stasi", "nomenklatura", "proletkult", "1488", "kkk",
-        "nigger", "nigga", "faggot", "retard", "pula", "muie", "pizda", "curva",
-        "fut", "coae", "laba", "fuck", "shit", "bitch", "asshole", "cunt", "dick",
-        "pussy", "terrorist", "isis"
+        // Nazi / Fascist / Far-Right leaders & terms
+        "hitler", "reltih", "adolf", "adolph", "floda", "hitlerjugend", "meinkampf",
+        "mussolini", "goebbels", "himmler", "goering", "goring", "hermanngoering",
+        "hermanngoring", "heydrich", "eichmann", "mengele", "rudolfhess",
+        "martinbormann", "alfredrosenberg", "juliusstreicher", "oswaldmosley",
+        "quisling", "petain", "franciscofranco", "ustase", "ustasha", "pavelic",
+        "waffenss", "thirdreich", "neonazi", "nazi", "nazism", "fascist", "fascism",
+        "swastika", "swastik", "svastica", "svastika", "svastic", "gestapo", "fuhrer",
+        "fuehrer", "siegheil", "heilhitler", "hitlerwasright", "totenkopf",
+        "blackshirt", "camasinegre", "aryan", "whitesuprem", "whitepower",
+        "bloodandhonor", "bloodandhonour", "combat18", "skinhead", "altright",
+        "kuklux", "klansman", "rahowa", "antisemit", "gasjews", "killjews", "pogrom",
+        "holocaust", "auschwitz", "birkenau", "treblinka", "dachau", "majdanek",
+        "sobibor", "zyklonb", "deathcamp", "genocid",
+        // Romanian Legionary / Iron Guard ("legionarism") & collaborators
+        "legionar", "legionari", "legionarism", "legionarul", "legionaru",
+        "gardadefier", "codreanu", "zeleacodreanu", "corneliuzelea", "horiasima",
+        "simahoria", "ionmota", "motamarin", "vasilemarin", "nicolaepetrascu",
+        "ironguard", "cuzist", "acuzist", "nouadreapta", "totulpentrutara",
+        "miscarelegionara", "cuibullegionar", "cuiblegionar", "echipamortii",
+        "nicadori", "decemviri", "camasiverzi", "camasaverde", "salutullegionar",
+        "traiascalegiunea", "legiuneasicapitanul", "legiuneaarhanghelului",
+        "arhanghelulmihai", "sfantularhanghel", "antonescu", "ionantonescu",
+        "maresalantonescu", "pogromiasi",
+        // Communist / Totalitarian leaders & terms
+        "stalin", "lenin", "ceausescu", "nicolaeceausescu", "elenaceausescu",
+        "nicuceausescu", "maozedong", "polpot", "cheguevara", "karlmarx", "kimjong",
+        "pinochet", "gheorghiudej", "anapauker", "ilieverdet", "valterroman",
+        "silviubrucan", "teoharigeorgescu", "vasileluca", "iosifchisinevschi",
+        "alexandrudraghici", "mironconstantinescu", "enverhoxha", "lavrentiyberia",
+        "dzerzhinsky", "yagoda", "yezhov", "comunist", "communist", "comunism",
+        "communism", "bolsevic", "bolshevik", "bolshevism", "gulag", "holodomor",
+        "katyn", "fenomenulpitesti", "experimentulpitesti", "canalulmortii",
+        "komsomol", "utecist", "marxist", "marxism", "leninist", "leninism",
+        "stalinist", "stalinism", "trotsky", "trotki", "brezhnev", "brejnev",
+        "khrushchev", "hrusciov", "gorbachev", "gorbaciov", "securist", "nkvd",
+        "stasi", "nomenklatura", "proletkult",
+        // Extremist codes, terror & violent perpetrators
+        "1488", "8814", "hh88", "ss88", "88hh", "wp88", "bh28", "28bh", "kkk",
+        "saddamhussein", "osamabinladen", "binladen", "alqaeda", "taliban", "daesh",
+        "jihadist", "terrorist", "terorist", "breivik", "brentontarrant",
+        "unabomber", "kaczynski", "charlesmanson", "jeffreydahmer", "tedbundy",
+        "johnwaynegacy", "columbine", "schoolshooter", "massshooter",
+        // Slurs, abuse & Romanian/English troll profanity
+        "nigger", "nigga", "faggot", "retardat", "retard", "pedofil", "pedophile",
+        "violator", "rapist", "necrofil", "zoofil", "killurself", "killyourself",
+        "pulamea", "sugipula", "muiepula", "muie", "muist", "muista", "pizda",
+        "pizdar", "curva", "futut", "futai", "coae", "laba", "fuck", "shit",
+        "bitch", "asshole", "cunt", "dick", "pussy"
     ]
 
     private static let prohibitedTokens: Set<String> = [
         "mao", "marx", "engels", "kgb", "nkvd", "stasi", "urss", "ussr",
-        "cccp", "pcr", "utc", "ss", "nsdap", "reich", "kkk", "castro",
-        "dej", "che", "heil", "sieg", "duce", "ilduce", "1488", "hh88",
-        "ss88", "88hh"
+        "cccp", "pcr", "utc", "tpt", "ss", "nsdap", "reich", "kkk", "c18",
+        "zog", "zelea", "sima", "mota", "garda", "legio", "beria", "tito",
+        "franco", "mosley", "castro", "dej", "che", "heil", "sieg", "duce",
+        "ilduce", "1488", "8814", "hh88", "ss88", "88hh", "isis", "isil",
+        "hamas", "kys", "pula", "fut", "fute"
     ]
 
     nonisolated private static func normalizeModerationText(_ raw: String) -> String {
@@ -489,25 +525,84 @@ final class CloudKitService: ObservableObject {
         return result
     }
 
+    private final class ModerationCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var prohibited: [String: Bool] = [:]
+        private var safeNames: [String: String] = [:]
+        private let maxEntries = 1024
+
+        func getProhibited(_ key: String) -> Bool? {
+            lock.lock()
+            defer { lock.unlock() }
+            return prohibited[key]
+        }
+
+        func setProhibited(_ key: String, value: Bool) {
+            lock.lock()
+            defer { lock.unlock() }
+            if prohibited.count >= maxEntries {
+                prohibited.removeAll(keepingCapacity: true)
+            }
+            prohibited[key] = value
+        }
+
+        func getSafeName(_ key: String) -> String? {
+            lock.lock()
+            defer { lock.unlock() }
+            return safeNames[key]
+        }
+
+        func setSafeName(_ key: String, value: String) {
+            lock.lock()
+            defer { lock.unlock() }
+            if safeNames.count >= maxEntries {
+                safeNames.removeAll(keepingCapacity: true)
+            }
+            safeNames[key] = value
+        }
+    }
+
+    nonisolated private static let moderationCache = ModerationCache()
+
     nonisolated static func safePublicUsername(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
+        if let cached = moderationCache.getSafeName(trimmed) {
+            return cached
+        }
         let clean = trimmed.sanitizedUsername
+        let result: String
         if isProhibitedUsername(trimmed) || (!clean.isEmpty && isProhibitedUsername(clean)) {
             let seed = clean.isEmpty ? normalizeModerationText(trimmed) : clean
-            return "eco_user_\(shortBase36Hash(seed))"
+            result = "eco_user_\(shortBase36Hash(seed))"
+        } else {
+            result = clean.isEmpty ? trimmed : clean
         }
-        return clean.isEmpty ? trimmed : clean
+        moderationCache.setSafeName(trimmed, value: result)
+        return result
     }
 
     nonisolated static func isProhibitedUsername(_ raw: String) -> Bool {
+        if raw.isEmpty { return false }
+        if let cached = moderationCache.getProhibited(raw) {
+            return cached
+        }
         let normalized = normalizeModerationText(raw)
-        guard !normalized.isEmpty else { return false }
+        guard !normalized.isEmpty else {
+            moderationCache.setProhibited(raw, value: false)
+            return false
+        }
 
         let compact = String(normalized.unicodeScalars.filter {
             ($0.value >= 97 && $0.value <= 122) || ($0.value >= 48 && $0.value <= 57)
         })
-        let compactLeet = compact
+        let symbolFolded = normalized
+            .replacingOccurrences(of: "@", with: "a")
+            .replacingOccurrences(of: "$", with: "s")
+            .replacingOccurrences(of: "!", with: "i")
+        let compactLeet = String(symbolFolded.unicodeScalars.filter {
+            ($0.value >= 97 && $0.value <= 122) || ($0.value >= 48 && $0.value <= 57)
+        })
             .replacingOccurrences(of: "0", with: "o")
             .replacingOccurrences(of: "1", with: "i")
             .replacingOccurrences(of: "3", with: "e")
@@ -515,9 +610,14 @@ final class CloudKitService: ObservableObject {
             .replacingOccurrences(of: "5", with: "s")
             .replacingOccurrences(of: "7", with: "t")
             .replacingOccurrences(of: "8", with: "b")
+        guard !compact.isEmpty || !compactLeet.isEmpty else {
+            moderationCache.setProhibited(raw, value: false)
+            return false
+        }
 
         for term in prohibitedSubstrings {
             if compact.contains(term) || compactLeet.contains(term) {
+                moderationCache.setProhibited(raw, value: true)
                 return true
             }
         }
@@ -529,9 +629,11 @@ final class CloudKitService: ObservableObject {
 
         for tok in sepTokens + alphaTokens {
             if prohibitedTokens.contains(tok) {
+                moderationCache.setProhibited(raw, value: true)
                 return true
             }
         }
+        moderationCache.setProhibited(raw, value: false)
         return false
     }
 
