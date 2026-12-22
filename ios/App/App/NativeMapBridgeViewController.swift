@@ -10,7 +10,7 @@ final class PassThroughWebView: WKWebView {
     weak var tabBarRef: UITabBar?
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        if let tabBar = tabBarRef, !tabBar.isHidden {
+        if let tabBar = tabBarRef, !tabBar.isHidden, tabBar.window != nil, tabBar.isUserInteractionEnabled {
             let pointInTabBar = tabBar.convert(point, from: self)
             if tabBar.bounds.contains(pointInTabBar) {
                 return nil
@@ -181,6 +181,20 @@ final class NativeMapBridgeViewController: CAPBridgeViewController, WKScriptMess
         let userScript = WKUserScript(source: bridgeScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: true)
         controller.addUserScript(userScript)
         webView.evaluateJavaScript(bridgeScriptSource, completionHandler: nil)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        if let map = nativeMap {
+            view.sendSubviewToBack(map)
+        }
+        if let tabBar = nativeTabBar {
+            tabBar.isUserInteractionEnabled = true
+            passThroughWebView?.tabBarRef = tabBar
+            if !tabBar.isHidden {
+                view.bringSubviewToFront(tabBar)
+            }
+        }
     }
 
     // MARK: - CLLocationManagerDelegate

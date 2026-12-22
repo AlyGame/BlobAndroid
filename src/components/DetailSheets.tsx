@@ -410,13 +410,6 @@ export function DetailSheets({
       {/* Scanned Zones List Rising Card */}
       {sheet === 'zones' && (
         <div className="flex flex-col gap-[10px] pb-[8px]">
-          <button type="button" className="self-end rounded-xl px-3 py-2 text-[13px] font-semibold" style={{ backgroundColor: GREEN, color: '#fff' }} onClick={() => {
-            const rows = reports.map((r) => ({ id:r.id, timestamp:new Date(r.timestamp).toISOString(), score:r.score, category:r.category, title:r.title, place:r.place, lat:r.lat, lng:r.lng, owner:r.ownerUsername }));
-            const blob = new Blob([JSON.stringify({ version:1, exportedAt:new Date().toISOString(), reports:rows }, null, 2)], { type:'application/json' });
-            const url = URL.createObjectURL(blob);
-            const link = document.createElement('a'); link.href = url; link.download = 'blob-dataset.json'; link.click();
-            URL.revokeObjectURL(url);
-          }}>{language === 'ro' ? 'Exportă datele' : 'Export data'}</button>
           {reports.length === 0 ? (
             <p className="py-[18px] text-center text-[14.5px]" style={{ color: colors.secondary }}>
               {t.noScans}

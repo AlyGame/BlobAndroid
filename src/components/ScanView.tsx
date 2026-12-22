@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ChevronRight } from 'lucide-react';
 import { copy, GREEN } from '../copy';
+import { getDevicePosition } from '../services/nativeLocation';
+import { distanceMeters, ECO_SCORE_RADIUS_METERS } from '../utils/zoneScoring';
 import type { Language, Report, ThemeColors } from '../types';
 import {
   LeafFilledIcon,
@@ -41,13 +43,50 @@ export function ScanView({
 }: Props) {
   const t = copy[language];
 
+  const [userCoords, setUserCoords] = useState<{ lat: number; lng: number } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const refreshLocation = () => {
+      void getDevicePosition(3500)
+        .then((pos) => {
+          if (
+            !cancelled &&
+            Number.isFinite(pos.latitude) &&
+            Number.isFinite(pos.longitude)
+          ) {
+            setUserCoords({ lat: pos.latitude, lng: pos.longitude });
+          }
+        })
+        .catch(() => {
+          // Keep current coordinates null if location is unavailable.
+        });
+    };
+    refreshLocation();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        refreshLocation();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+
   const nearbyPublicReports = useMemo(() => {
-    const activeCommunity = communityReports.filter(
-      (r) => r.status !== 'archived' && (language === 'ro' ? r.lng > 0 : r.lng < 0)
-    );
-    const activeMine = reports.filter((r) => r.status !== 'archived');
-    return activeCommunity.length > 0 ? [...activeMine, ...activeCommunity] : activeMine;
-  }, [reports, communityReports, language]);
+    if (!userCoords) return [];
+    const byId = new Map<string, Report>();
+    for (const r of [...reports, ...communityReports]) {
+      if (r.status === 'archived') continue;
+      if (!Number.isFinite(r.lat) || !Number.isFinite(r.lng)) continue;
+      if (distanceMeters(userCoords.lat, userCoords.lng, r.lat, r.lng) <= ECO_SCORE_RADIUS_METERS) {
+        byId.set(r.id, r);
+      }
+    }
+    return Array.from(byId.values());
+  }, [reports, communityReports, userCoords]);
 
   const rawScore = useMemo(() => {
     if (nearbyPublicReports.length === 0) return 10.0;
@@ -220,7 +259,7 @@ export function ScanView({
             <LeafFilledIcon size={15} color={ringColor} />
           )}
           <span className="tabular-nums text-[14px] font-semibold" style={{ color: colors.text }}>
-            {nearbyCount > 0
+            {userCoords !== null
               ? `${nearbyCount} ${nearbyCount === 1 ? t.nearbyScan : t.nearbyScans}`
               : qualityLabel}
           </span>

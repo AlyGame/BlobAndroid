@@ -1959,7 +1959,7 @@ final class AppModel {
 
     var currentLocationEcoScore: (score: Double, nearbyReportsCount: Int, isClean: Bool) {
         guard let userLoc = LocationManager.shared.userLocation?.coordinate else {
-            return (score: ecoScore, nearbyReportsCount: scannedZones.count, isClean: scannedZones.isEmpty)
+            return (score: 10.0, nearbyReportsCount: 0, isClean: true)
         }
         let currentCLLoc = CLLocation(latitude: userLoc.latitude, longitude: userLoc.longitude)
         let nearby = reports.filter { report in
@@ -3415,7 +3415,9 @@ struct HomeView: View {
             StatusPill(
                 systemImage: currentArea.nearbyReportsCount > 0 ? "exclamationmark.triangle.fill" : "leaf.fill",
                 text: currentArea.nearbyReportsCount > 0
-                    ? (isEnglish ? "\(currentArea.nearbyReportsCount) nearby scans" : "\(currentArea.nearbyReportsCount) scanări în apropiere")
+                    ? (currentArea.nearbyReportsCount == 1
+                        ? (isEnglish ? "1 scan in the area" : "1 scanare în zonă")
+                        : (isEnglish ? "\(currentArea.nearbyReportsCount) scans in the area" : "\(currentArea.nearbyReportsCount) scanări în zonă"))
                     : (isEnglish ? "Clean area (No waste reported)" : "Zonă curată (Fără deșeuri raportate)"),
                 tint: Eco.Palette.forScore(currentArea.score)
             )
@@ -8348,24 +8350,31 @@ struct ContentView: View {
                     .preferredColorScheme(AppTheme(rawValue: storedTheme)?.colorScheme)
                     .environment(model)
                     .background(Color(uiColor: .systemBackground).ignoresSafeArea())
-
-                    HStack(spacing: 4) {
-                        floatingTab(title: isEnglish ? "Scan" : "Scanare", icon: "viewfinder", tab: .home)
-                        floatingTab(title: isEnglish ? "Map" : "Hartă", icon: "map.fill", tab: .map)
-                        if showRewardsTab {
-                            floatingTab(title: isEnglish ? "Rewards" : "Recompense", icon: "gift.fill", tab: .rewards)
+                    .overlay(alignment: .bottom) {
+                        HStack(spacing: 4) {
+                            floatingTab(title: isEnglish ? "Scan" : "Scanare", icon: "viewfinder", tab: .home)
+                            floatingTab(title: isEnglish ? "Map" : "Hartă", icon: "map.fill", tab: .map)
+                            if showRewardsTab {
+                                floatingTab(title: isEnglish ? "Rewards" : "Recompense", icon: "gift.fill", tab: .rewards)
+                            }
+                            floatingTab(title: isEnglish ? "Profile" : "Profil", icon: "person.fill", tab: .profil)
                         }
-                        floatingTab(title: isEnglish ? "Profile" : "Profil", icon: "person.fill", tab: .profil)
+                        .padding(6)
+                        .background {
+                            Capsule()
+                                .fill(.regularMaterial)
+                                .allowsHitTesting(false)
+                        }
+                        .overlay {
+                            Capsule()
+                                .strokeBorder(.white.opacity(0.75), lineWidth: 1)
+                                .allowsHitTesting(false)
+                        }
+                        .shadow(color: .black.opacity(0.11), radius: 22, x: 0, y: 8)
+                        .padding(.horizontal, 28)
+                        .padding(.bottom, 8)
+                        .environment(model)
                     }
-                    .padding(6)
-                    .background(.regularMaterial, in: Capsule())
-                    .overlay(Capsule().strokeBorder(.white.opacity(0.75), lineWidth: 1))
-                    .shadow(color: .black.opacity(0.11), radius: 22, x: 0, y: 8)
-                    .padding(.horizontal, 52)
-                    .padding(.bottom, 8)
-                    .environment(model)
-                    .allowsHitTesting(true)
-                    .zIndex(1000)
 
                     if let req = model.newFriendRequestBanner {
                         InAppFriendRequestBanner(
