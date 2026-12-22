@@ -44,21 +44,9 @@ final class MachineLearning {
     /// Instanță partajată singleton pentru a preveni reîncărcarea lentă a modelului din memorie la fiecare cadru/foto
     static let shared = MachineLearning()
 
-    /// Lista completă a celor 59 de clase antrenate în CoreModel.mlmodel
+    /// Clasa produsă de modelul deșeuri YOLO11s.
     static let allKnownClasses: [String] = [
-        "Aerosol", "Aluminium blister pack", "Aluminium foil", "Battery",
-        "Broken glass", "Carded blister pack", "Cigarette", "Clear plastic bottle",
-        "Corrugated carton", "Crisp packet", "Disposable food container", "Disposable plastic cup",
-        "Drink can", "Drink carton", "Egg carton", "Foam cup", "Foam food container",
-        "Food Can", "Food waste", "Garbage bag", "Glass bottle", "Glass cup", "Glass jar",
-        "Magazine paper", "Meal carton", "Metal bottle cap", "Metal lid", "Normal paper",
-        "Other carton", "Other plastic", "Other plastic bottle", "Other plastic container",
-        "Other plastic cup", "Other plastic wrapper", "Paper bag", "Paper cup", "Paper straw",
-        "Pizza box", "Plastic bottle cap", "Plastic film", "Plastic glooves", "Plastic lid",
-        "Plastic straw", "Plastic utensils", "Polypropylene bag", "Pop tab", "Rope & strings",
-        "Scrap metal", "Shoe", "Single-use carrier bag", "Six pack rings", "Spread tub",
-        "Squeezable tube", "Styrofoam piece", "Tissues", "Toilet tube", "Tupperware",
-        "Unlabeled litter", "Wrapping paper"
+        "litter"
     ]
 
     private let visionModel: VNCoreMLModel?
@@ -69,13 +57,36 @@ final class MachineLearning {
             // Folosim toate unitățile de procesare disponibile (Apple Neural Engine + GPU + CPU)
             config.computeUnits = .all
 
-            let coreModel = try CoreModel(configuration: config)
-            self.visionModel = try VNCoreMLModel(for: coreModel.model)
-            print("✅ CoreModel încărcat cu succes cu suport Neural Engine/GPU.")
+            // The trained 960×960 litter model is an ML Program. Keep its model
+            // and weights together in the Xcode target's public/models/ios folder.
+            guard let archiveURL = Bundle.main.url(forResource: "LitterModel.mlmodelc", withExtension: "zip") else {
+                throw NSError(domain: "WasteModel", code: 1, userInfo: [NSLocalizedDescriptionKey: "Bundled litter model was not found"])
+            }
+            let modelURL = try Self.installModel(from: archiveURL)
+            let coreModel = try MLModel(contentsOf: modelURL, configuration: config)
+            self.visionModel = try VNCoreMLModel(for: coreModel)
+            print("✅ YOLO litter model loaded with Neural Engine/GPU support.")
         } catch {
-            print("❌ Eroare la încărcarea CoreModel: \(error)")
+            print("❌ Eroare la încărcarea modelului de deșeuri: \(error)")
             self.visionModel = nil
         }
+    }
+
+    private static func installModel(from archiveURL: URL) throws -> URL {
+        let fileManager = FileManager.default
+        let modelURL = fileManager.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("LitterModel.mlmodelc", isDirectory: true)
+        if fileManager.fileExists(atPath: modelURL.appendingPathComponent("coremldata.bin").path) { return modelURL }
+        try? fileManager.removeItem(at: modelURL)
+        try fileManager.createDirectory(at: modelURL, withIntermediateDirectories: true)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
+        process.arguments = ["-oq", archiveURL.path, "-d", modelURL.deletingLastPathComponent().path]
+        try process.run()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0, fileManager.fileExists(atPath: modelURL.appendingPathComponent("coremldata.bin").path) else {
+            throw NSError(domain: "WasteModel", code: 2, userInfo: [NSLocalizedDescriptionKey: "Bundled litter model could not be installed"])
+        }
+        return modelURL
     }
 
     // MARK: - 1. Analiză din UIImage (poze din galerie sau capturate de cameră)
@@ -94,7 +105,7 @@ final class MachineLearning {
         }
 
         let request = VNCoreMLRequest(model: visionModel)
-        // .scaleFit păstrează raportul de aspect original fără să deformeze sau să strivească obiectele
+        request.imageCropAndScaleOption = .scaleFit
         request.imageCropAndScaleOption = .scaleFit
 
         let orientation = CGImagePropertyOrientation(image.imageOrientation)
@@ -255,7 +266,7 @@ final class MachineLearning {
         return unionArea > 0 ? (intersectionArea / unionArea) : 0
     }
 
-    // MARK: - Denumiri Prietenoase / Friendly Names for all 59 CoreModel classes
+    // MARK: - Friendly name for the trained litter class
     func localizedTrashName(_ identifier: String) -> String {
         let clean = identifier.trimmingCharacters(in: .whitespacesAndNewlines)
         let en = isMLEnglish

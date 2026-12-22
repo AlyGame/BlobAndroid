@@ -1,5 +1,5 @@
 {
-	"appId": "eco.blob.app",
+	"appId": "com.sebastian.blob",
 	"appName": "Blob",
 	"webDir": "dist",
 	"server": {

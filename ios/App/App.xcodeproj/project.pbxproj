@@ -16,6 +16,12 @@
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
 		50B271D11FEDC1A000F3C39B /* public in Resources */ = {isa = PBXBuildFile; fileRef = 50B271D01FEDC1A000F3C39B /* public */; };
 		9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9582B6822FE993A50072D4E8 /* SceneDelegate.swift */; };
+		A10000013000000000000001 /* NativeMapBridgeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000023000000000000001 /* NativeMapBridgeViewController.swift */; };
+		A10000033000000000000001 /* WasteHapticsEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000043000000000000001 /* WasteHapticsEngine.swift */; };
+		A10000053000000000000001 /* NativeCameraController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000063000000000000001 /* NativeCameraController.swift */; };
+		A10000073000000000000001 /* NativeCameraPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000083000000000000001 /* NativeCameraPlugin.swift */; };
+		A10000093000000000000001 /* WasteDetectionPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000A3000000000000001 /* WasteDetectionPlugin.swift */; };
+		A100000B3000000000000001 /* LitterModel.mlmodelc in Resources */ = {isa = PBXBuildFile; fileRef = A100000C3000000000000001 /* LitterModel.mlmodelc */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -30,6 +36,13 @@
 		50B271D01FEDC1A000F3C39B /* public */ = {isa = PBXFileReference; lastKnownFileType = folder; path = public; sourceTree = "<group>"; };
 		9582B6822FE993A50072D4E8 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
+		9EE449C430D5CD3200FDF737 /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
+		A10000023000000000000001 /* NativeMapBridgeViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeMapBridgeViewController.swift; sourceTree = "<group>"; };
+		A10000043000000000000001 /* WasteHapticsEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WasteHapticsEngine.swift; sourceTree = "<group>"; };
+		A10000063000000000000001 /* NativeCameraController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeCameraController.swift; sourceTree = "<group>"; };
+		A10000083000000000000001 /* NativeCameraPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeCameraPlugin.swift; sourceTree = "<group>"; };
+		A100000A3000000000000001 /* WasteDetectionPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WasteDetectionPlugin.swift; sourceTree = "<group>"; };
+		A100000C3000000000000001 /* LitterModel.mlmodelc */ = {isa = PBXFileReference; lastKnownFileType = folder; path = LitterModel.mlmodelc; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -64,9 +77,16 @@
 		504EC3061FED79650016851F /* App */ = {
 			isa = PBXGroup;
 			children = (
+				9EE449C430D5CD3200FDF737 /* App.entitlements */,
 				9582B6822FE993A50072D4E8 /* SceneDelegate.swift */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
+				A10000023000000000000001 /* NativeMapBridgeViewController.swift */,
+				A10000043000000000000001 /* WasteHapticsEngine.swift */,
+				A10000063000000000000001 /* NativeCameraController.swift */,
+				A10000083000000000000001 /* NativeCameraPlugin.swift */,
+				A100000A3000000000000001 /* WasteDetectionPlugin.swift */,
+				A100000C3000000000000001 /* LitterModel.mlmodelc */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
 				504EC3101FED79650016851F /* LaunchScreen.storyboard */,
@@ -148,6 +168,7 @@
 				50379B232058CBB4000EE86E /* capacitor.config.json in Resources */,
 				504EC30D1FED79650016851F /* Main.storyboard in Resources */,
 				2FAD9763203C412B000D30F8 /* config.xml in Resources */,
+				A100000B3000000000000001 /* LitterModel.mlmodelc in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -159,6 +180,11 @@
 			buildActionMask = 2147483647;
 			files = (
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
+				A10000013000000000000001 /* NativeMapBridgeViewController.swift in Sources */,
+				A10000033000000000000001 /* WasteHapticsEngine.swift in Sources */,
+				A10000053000000000000001 /* NativeCameraController.swift in Sources */,
+				A10000073000000000000001 /* NativeCameraPlugin.swift in Sources */,
+				A10000093000000000000001 /* WasteDetectionPlugin.swift in Sources */,
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -299,17 +325,19 @@
 			baseConfigurationReference = 958DCC722DB07C7200EA8C5F /* debug.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2.1;
+				DEVELOPMENT_TEAM = P543AFL2T6;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 2.1;
 				OTHER_SWIFT_FLAGS = "$(inherited) \"-D\" \"COCOAPODS\" \"-DDEBUG\"";
-				PRODUCT_BUNDLE_IDENTIFIER = eco.blob.app;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sebastian.blob;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_VERSION = 5.0;
@@ -321,16 +349,18 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2.1;
+				DEVELOPMENT_TEAM = P543AFL2T6;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = eco.blob.app;
+				MARKETING_VERSION = 2.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sebastian.blob;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
 				SWIFT_VERSION = 5.0;

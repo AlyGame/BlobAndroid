@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { Button, Sheet, Switch } from 'glisse';
 import { copy, GREEN, IOS_BLUE } from '../copy';
+import { useModalOverlay } from '../utils/modalOverlay';
 import type {
   Appearance,
   Language,
@@ -73,6 +74,7 @@ export function DetailSheets({
   onViewReportOnMap,
   onDeleteAccount,
 }: Props) {
+  useModalOverlay(Boolean(sheet));
   const t = copy[language];
 
   const cardBg = isDark ? '#2C2C2E' : '#FFFFFF';
@@ -110,7 +112,7 @@ export function DetailSheets({
     >
       {/* Appearance Rising Card */}
       {sheet === 'appearance' && (
-        <div className="flex flex-col gap-[12px] pb-[8px]">
+        <div className="flex flex-col gap-[12px] pb-[calc(16px+env(safe-area-inset-bottom,0px))]">
           <div
             className="overflow-hidden rounded-[20px]"
             style={{ backgroundColor: cardBg, boxShadow: cardShadow }}
@@ -385,12 +387,36 @@ export function DetailSheets({
           <p className="max-w-[280px] text-[14px]" style={{ color: colors.secondary }}>
             {t.pointsDesc}
           </p>
+          <div className="w-full flex flex-col gap-2 text-left">
+            {reports.filter((report) => report.status !== 'archived').map((report) => (
+              <div key={report.id} className="flex items-center justify-between rounded-xl px-3 py-2" style={{ backgroundColor: cardBg }}>
+                <span className="text-[13px]" style={{ color: colors.text }}>{report.title}</span>
+                <span className="text-[13px] font-semibold" style={{ color: GREEN }}>+{report.score >= 8 ? 4 : report.score >= 5 ? 7 : 10}</span>
+              </div>
+            ))}
+          </div>
+          <div className="w-full flex justify-end">
+            <button type="button" className="rounded-xl px-3 py-2 text-[13px] font-semibold" style={{ backgroundColor: GREEN, color: '#fff' }} onClick={() => {
+              const rows = reports.map((r) => ({ id:r.id, timestamp:new Date(r.timestamp).toISOString(), score:r.score, category:r.category, title:r.title, place:r.place, lat:r.lat, lng:r.lng, owner:r.ownerUsername }));
+              const blob = new Blob([JSON.stringify({ version:1, exportedAt:new Date().toISOString(), reports:rows }, null, 2)], { type:'application/json' });
+              const url = URL.createObjectURL(blob);
+              const link = document.createElement('a'); link.href = url; link.download = 'blob-points-history.json'; link.click();
+              URL.revokeObjectURL(url);
+            }}>{language === 'ro' ? 'Exportă istoricul' : 'Export history'}</button>
+          </div>
         </div>
       )}
 
       {/* Scanned Zones List Rising Card */}
       {sheet === 'zones' && (
         <div className="flex flex-col gap-[10px] pb-[8px]">
+          <button type="button" className="self-end rounded-xl px-3 py-2 text-[13px] font-semibold" style={{ backgroundColor: GREEN, color: '#fff' }} onClick={() => {
+            const rows = reports.map((r) => ({ id:r.id, timestamp:new Date(r.timestamp).toISOString(), score:r.score, category:r.category, title:r.title, place:r.place, lat:r.lat, lng:r.lng, owner:r.ownerUsername }));
+            const blob = new Blob([JSON.stringify({ version:1, exportedAt:new Date().toISOString(), reports:rows }, null, 2)], { type:'application/json' });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a'); link.href = url; link.download = 'blob-dataset.json'; link.click();
+            URL.revokeObjectURL(url);
+          }}>{language === 'ro' ? 'Exportă datele' : 'Export data'}</button>
           {reports.length === 0 ? (
             <p className="py-[18px] text-center text-[14.5px]" style={{ color: colors.secondary }}>
               {t.noScans}
@@ -413,7 +439,9 @@ export function DetailSheets({
                     {r.title}
                   </div>
                   <div className="truncate text-[12px]" style={{ color: colors.secondary }}>
-                    {r.date} · {r.place}
+                    {r.place && !/^-?\d+\.\d+\s*,\s*-?\d+\.\d+$/.test(r.place.trim())
+                      ? `${r.date} · ${r.place}`
+                      : r.date}
                   </div>
                 </div>
                 <Button

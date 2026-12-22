@@ -1,3 +1,4 @@
+import Supercluster from 'supercluster';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AttributionControl,
@@ -9,6 +10,9 @@ import {
 import type { Language, MapFilter, Report } from '../types';
 import type { AppleMapHandle } from './AppleMapView';
 import { OfflineFallbackMap } from './OfflineFallbackMap';
+import { getDevicePosition } from '../services/nativeLocation';
+import { isAndroidDevice } from '../utils/platform';
+import { getMapScore } from '../utils/mapScore';
 
 const STYLE_LIGHT = 'https://tiles.openfreemap.org/styles/liberty';
 const STYLE_DARK = 'https://tiles.openfreemap.org/styles/dark';
@@ -204,6 +208,7 @@ export function StandardMapCanvas({
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
+  const framedRef = useRef(false);
   const markersRef = useRef<MapLibreMarker[]>([]);
   const userMarkerRef = useRef<MapLibreMarker | null>(null);
   const currentStyleRef = useRef<string>(isDark ? STYLE_DARK : STYLE_LIGHT);
@@ -222,17 +227,38 @@ export function StandardMapCanvas({
 
     let map: MapLibreMap;
     try {
+      const isAndroid = isAndroidDevice();
       map = new MapLibreMap({
         container: containerRef.current,
         style: isOfflineNow ? buildOfflineStandardVectorStyle(isDark) : initialStyle,
         center: [initialLng, initialLat],
         zoom: 12.2,
         attributionControl: false,
+        fadeDuration: 0,
+        interactive: true,
+        scrollZoom: true,
+        boxZoom: true,
+        doubleClickZoom: true,
+        dragPan: true,
+        touchZoomRotate: true,
+        maxPitch: 0,
+        dragRotate: false,
+        pitchWithRotate: false,
+        touchPitch: false,
+        renderWorldCopies: !isAndroid,
+        ...(isAndroid ? { pixelRatio: Math.min(window.devicePixelRatio || 1, 2.5) } : {}),
+        maxTileCacheSize: isAndroid ? 16 : 24,
+        canvasContextAttributes: {
+          antialias: false,
+          preserveDrawingBuffer: false,
+        },
       });
     } catch {
       setUseStaticFallback(true);
       return;
     }
+
+    map.touchZoomRotate.disableRotation();
 
     map.addControl(
       new AttributionControl({
@@ -283,6 +309,21 @@ export function StandardMapCanvas({
 
     mapRef.current = map;
 
+    // Immediately focus on the user's location using native OS geolocation (fast cached lookup)
+    let cancelledLoc = false;
+    void getDevicePosition(3000)
+      .then((pos) => {
+        if (cancelledLoc || !mapRef.current) return;
+        const { latitude, longitude } = pos;
+        handleRef.current?.setUserLocation(latitude, longitude);
+        if (!focusReportId && !framedRef.current) {
+          mapRef.current.jumpTo({ center: [longitude, latitude], zoom: 14.2 });
+        }
+      })
+      .catch(() => {
+        // Keep default center silently if permission denied
+      });
+
     handleRef.current = {
       flyToLocation: (lat, lng, zoom = 14.8) => {
         map.flyTo({ center: [lng, lat], zoom, duration: 700 });
@@ -291,7 +332,7 @@ export function StandardMapCanvas({
         userMarkerRef.current?.remove();
         const dotEl = document.createElement('div');
         dotEl.className = 'blob-user-pulse';
-        userMarkerRef.current = new MapLibreMarker({ element: dotEl, anchor: 'center' })
+        userMarkerRef.current = new MapLibreMarker({ element: dotEl, anchor: 'center', subpixelPositioning: true })
           .setLngLat([lng, lat])
           .addTo(map);
       },
@@ -307,6 +348,7 @@ export function StandardMapCanvas({
     }, 120);
 
     return () => {
+      cancelledLoc = true;
       window.clearTimeout(offlineTimer);
       window.clearTimeout(resizeTimer);
       resizeObserver.disconnect();
@@ -336,111 +378,137 @@ export function StandardMapCanvas({
     }
   }, [isDark]);
 
+const CLUSTER_MAX_ZOOM = 17;
+type PointProps = { report: Report };
+type ClusterProps = { scoreSum: number };
+
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-
-    markersRef.current.forEach((m) => m.remove());
-    markersRef.current = [];
-
-    reports.forEach((report) => {
-      const eco10 = Math.max(1.0, Math.min(10.0, 10.5 - report.score * 0.65));
-      const eco100 = Math.round(eco10 * 10);
-      const isClean = report.status === 'cleaned' || eco10 >= 7.5;
-      const color = isClean ? '#30D158' : eco10 >= 6.0 ? '#FF9F0A' : '#FF453A';
-      const haloBg = isClean
-        ? 'rgba(48, 209, 88, 0.16)'
-        : eco10 >= 6.0
-          ? 'rgba(255, 159, 10, 0.18)'
-          : 'rgba(255, 69, 58, 0.22)';
-      const haloBorder = isClean
-        ? 'rgba(48, 209, 88, 0.34)'
-        : eco10 >= 6.0
-          ? 'rgba(255, 159, 10, 0.36)'
-          : 'rgba(255, 69, 58, 0.36)';
-
-      const nearbyCount = reports.filter(
-        (other) =>
-          Math.abs(other.lat - report.lat) < 0.015 &&
-          Math.abs(other.lng - report.lng) < 0.015
-      ).length;
-
-      const wrap = document.createElement('div');
-      wrap.className = 'blob-map-marker-wrap';
-
-      const zone = document.createElement('span');
-      zone.className = 'blob-map-zone';
-      zone.style.backgroundColor = haloBg;
-      zone.style.borderColor = haloBorder;
-
-      const pinStack = document.createElement('div');
-      pinStack.className = 'blob-map-pin-stack';
-
-      const badge = document.createElement('button');
-      badge.type = 'button';
-      badge.className = 'blob-map-badge';
-      badge.style.backgroundColor = color;
-      badge.textContent = String(eco100);
-      badge.setAttribute('aria-label', `${report.title}, ${eco100}/100`);
-      badge.addEventListener('click', (e) => {
-        e.stopPropagation();
-        onSelectReport(report);
-        map.easeTo({ center: [report.lng, report.lat], duration: 420 });
-      });
-
-      if (nearbyCount > 1) {
-        const countBadge = document.createElement('span');
-        countBadge.className = 'blob-map-cluster-count';
-        countBadge.textContent = String(nearbyCount);
-        badge.appendChild(countBadge);
-      }
-
-      const stem = document.createElement('span');
-      stem.className = 'blob-map-stem';
-
-      pinStack.appendChild(badge);
-      pinStack.appendChild(stem);
-      wrap.appendChild(zone);
-      wrap.appendChild(pinStack);
-
-      const marker = new MapLibreMarker({ element: wrap, anchor: 'center' })
-        .setLngLat([report.lng, report.lat])
-        .addTo(map);
-      markersRef.current.push(marker);
+    const index = new Supercluster<PointProps, ClusterProps>({
+      radius: 64, maxZoom: CLUSTER_MAX_ZOOM, extent: 512,
+      map: p => ({ scoreSum: p.report.score }),
+      reduce: (a, p) => { a.scoreSum += p.scoreSum; },
     });
-
-    if (mapFilter === 'mine' && reports.length === 0) {
-      const dotEl = document.createElement('div');
-      dotEl.className = 'blob-user-pulse';
-      const fallbackLngLat: [number, number] =
-        language === 'ro' ? [26.0911, 44.4362] : [-122.4081, 37.7852];
-      const dotMarker = new MapLibreMarker({ element: dotEl, anchor: 'center' })
-        .setLngLat(fallbackLngLat)
-        .addTo(map);
-      markersRef.current.push(dotMarker);
-    } else if (reports.length > 0 && !focusReportId) {
-      const cluster =
-        reports.length > 1
-          ? reports.filter((r) => (language === 'ro' ? r.lng > 0 : r.lng < 0))
-          : reports;
-      const targetReports = cluster.length > 0 ? cluster : reports;
-      if (targetReports.length > 1) {
-        const bounds = new LngLatBounds();
-        targetReports.forEach((r) => bounds.extend([r.lng, r.lat]));
-        const spanLat = bounds.getNorth() - bounds.getSouth();
-        const spanLng = bounds.getEast() - bounds.getWest();
-        if (spanLat < 1 && spanLng < 1) {
-          map.fitBounds(bounds, { padding: 72, maxZoom: 13.8, duration: 0 });
+    index.load(reports.filter(r => Number.isFinite(r.lat) && Number.isFinite(r.lng)
+      && Math.abs(r.lat) <= 90 && Math.abs(r.lng) <= 180).map(report => ({
+        type: 'Feature' as const, properties: { report },
+        geometry: { type: 'Point' as const, coordinates: [report.lng, report.lat] },
+      })));
+    const zones: { el: HTMLElement; lat: number }[] = [];
+    const updateZones = () => {
+      zones.forEach(({ el, lat }) => {
+        const mpp = 78271.517 * Math.cos(lat * Math.PI / 180) / Math.pow(2, map.getZoom());
+        const d = Math.round(280 / Math.max(mpp, 0.01));
+        el.style.display = d < 22 ? 'none' : 'block';
+        el.style.width = el.style.height = `${Math.min(220, d)}px`;
+      });
+    };
+    const clear = () => {
+      markersRef.current.forEach(m => m.remove());
+      markersRef.current = [];
+      zones.length = 0;
+    };
+    const render = () => {
+      clear();
+      const bounds = map.getBounds();
+      const features = index.getClusters(
+        [bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()],
+        Math.min(CLUSTER_MAX_ZOOM + 1, Math.max(0, Math.floor(map.getZoom())))
+      );
+      features.sort((a, b) => b.geometry.coordinates[1] - a.geometry.coordinates[1]);
+      features.forEach((f, i) => {
+        const [lng, lat] = f.geometry.coordinates;
+        const props = f.properties;
+        const cluster = 'cluster' in props && props.cluster;
+        const count = cluster ? props.point_count : 1;
+        const report = cluster ? undefined : (props as PointProps).report;
+        const score = cluster ? props.scoreSum / count : report!.score;
+        const style = getMapScore(score, report?.status);
+        if (!cluster) {
+          const el = document.createElement('div');
+          el.className = 'blob-map-zone-marker';
+          const halo = document.createElement('div');
+          halo.className = 'blob-map-zone';
+          halo.style.backgroundColor = style.fill;
+          halo.style.borderColor = style.border;
+          el.appendChild(halo);
+          zones.push({ el, lat });
+          markersRef.current.push(new MapLibreMarker({ element: el, anchor: 'center', subpixelPositioning: true })
+            .setLngLat([lng, lat]).addTo(map));
         }
-      } else {
-        map.easeTo({
-          center: [targetReports[0].lng, targetReports[0].lat],
-          zoom: 13.4,
-          duration: 320,
+        const stack = document.createElement('div');
+        stack.className = 'blob-map-pin-stack blob-map-coordinate-pin';
+        stack.style.zIndex = String(i + 1);
+        const badge = document.createElement('button');
+        badge.type = 'button';
+        badge.className = 'blob-map-badge';
+        badge.style.backgroundColor = style.color;
+        badge.textContent = String(style.eco100);
+        badge.setAttribute('aria-label', cluster ? `${count} scans, ${style.eco100}/100` : `${report!.title}, ${style.eco100}/100`);
+        if (cluster) {
+          const size = 34 + Math.min(14, Math.round(Math.log2(count) * 3));
+          badge.style.minWidth = badge.style.height = `${size}px`;
+          const counter = document.createElement('span');
+          counter.className = 'blob-map-cluster-count';
+          counter.textContent = count > 99 ? '99+' : String(count);
+          badge.appendChild(counter);
+        }
+        badge.addEventListener('click', e => {
+          e.stopPropagation();
+          if (cluster) {
+            const zoom = index.getClusterExpansionZoom(props.cluster_id);
+            if (zoom > CLUSTER_MAX_ZOOM) {
+              const worst = index.getLeaves(props.cluster_id, Infinity)
+                .reduce((a, b) => a.properties.report.score >= b.properties.report.score ? a : b);
+              onSelectReport(worst.properties.report);
+              map.easeTo({ center: [lng, lat], duration: 420 });
+            } else {
+              map.easeTo({ center: [lng, lat], zoom: zoom + 0.2, duration: 450 });
+            }
+          } else {
+            onSelectReport(report!);
+            map.easeTo({ center: [lng, lat], duration: 420 });
+          }
         });
-      }
+        const stem = document.createElement('span');
+        stem.className = 'blob-map-stem';
+        stack.append(badge, stem);
+        markersRef.current.push(new MapLibreMarker({ element: stack, anchor: 'bottom', subpixelPositioning: true })
+          .setLngLat([lng, lat]).addTo(map));
+      });
+      updateZones();
+    };
+    render();
+    map.on('moveend', render);
+    map.on('zoom', updateZones);
+    return () => {
+      map.off('moveend', render);
+      map.off('zoom', updateZones);
+      clear();
+    };
+  }, [reports, onSelectReport]);
+
+  // Frame nearby reports once when the map first receives data. User gestures
+  // retain control of the camera after that.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || framedRef.current || focusReportId) return;
+    const valid = reports.filter(r => Number.isFinite(r.lat) && Number.isFinite(r.lng)
+      && Math.abs(r.lat) <= 90 && Math.abs(r.lng) <= 180);
+    if (!valid.length) return;
+    framedRef.current = true;
+    const origin = valid[0];
+    const nearby = valid.filter(r => Math.abs(r.lat - origin.lat) < 0.5
+      && Math.abs(r.lng - origin.lng) < 0.5);
+    if (nearby.length > 1) {
+      const bounds = new LngLatBounds();
+      nearby.forEach(r => bounds.extend([r.lng, r.lat]));
+      map.fitBounds(bounds, { padding: 72, maxZoom: 14, duration: 0 });
+    } else {
+      map.jumpTo({ center: [origin.lng, origin.lat], zoom: 14 });
     }
-  }, [reports, mapFilter, language, focusReportId, onSelectReport]);
+  }, [reports, focusReportId]);
 
   useEffect(() => {
     if (!focusReportId || !mapRef.current) return;
@@ -467,6 +535,6 @@ export function StandardMapCanvas({
     );
   }
 
-  return <div ref={containerRef} data-map-provider="standard-map" className="h-full w-full" />;
+  return <div ref={containerRef} data-map-provider="standard-map" className="h-full w-full touch-none" />;
 }
 export default StandardMapCanvas;

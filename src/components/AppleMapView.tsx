@@ -736,7 +736,7 @@ export function AppleMapView({
           glyphColor: '#FFFFFF',
           glyphText: String(report.score),
           title: report.title,
-          subtitle: `${report.date} · ${(10.5 - report.score * 0.65).toFixed(1)}/10`,
+          subtitle: `${report.date} · ${Math.round(Math.max(1.0, Math.min(10.0, 10.5 - report.score * 0.65)) * 10)}/100`,
           data: report,
         });
       });

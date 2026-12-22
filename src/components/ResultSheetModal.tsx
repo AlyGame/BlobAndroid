@@ -1,12 +1,19 @@
-import React, { useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2 } from 'lucide-react';
-import { Button, Input, Sheet } from 'glisse';
+import React from 'react';
+import { AlertTriangle, CheckCircle2, Clock, Sparkles } from 'lucide-react';
+import { Button, Sheet } from 'glisse';
 import { copy, GREEN } from '../copy';
 import type { Language, ThemeColors, WasteCategory } from '../types';
 import { LeafFilledIcon, StarCircleIcon } from './BlobIcons';
+import { useModalOverlay } from '../utils/modalOverlay';
+import type { DetectionItem, ZoneScanEvaluation } from '../utils/zoneScoring';
 
 type Props = {
-  pendingCapture: { score: number; photoDataUrl?: string } | null;
+  pendingCapture: {
+    score: number;
+    photoDataUrl?: string;
+    detections?: DetectionItem[];
+    zoneEvaluation?: ZoneScanEvaluation;
+  } | null;
   language: Language;
   colors: ThemeColors;
   isDark: boolean;
@@ -15,9 +22,27 @@ type Props = {
     category: WasteCategory;
     title: string;
     photoDataUrl?: string;
+    detections?: DetectionItem[];
   }) => void;
   onClose: () => void;
 };
+
+function inferCategoryFromCapture(score: number, detections?: DetectionItem[]): WasteCategory {
+  if (!detections || detections.length === 0 || score <= 2) {
+    return 'clean';
+  }
+  const labels = detections.map((d) => d.label.toLowerCase());
+  if (labels.some((l) => l.includes('battery') || l.includes('broken glass') || l.includes('hazardous') || l.includes('chemical'))) {
+    return 'mixed';
+  }
+  if (labels.some((l) => l.includes('food') || l.includes('organic'))) {
+    return 'organic';
+  }
+  if (score <= 6) {
+    return 'recyclable';
+  }
+  return 'mixed';
+}
 
 export function ResultSheetModal({
   pendingCapture,
@@ -27,35 +52,33 @@ export function ResultSheetModal({
   onSave,
   onClose,
 }: Props) {
-  const [score, setScore] = useState(3);
-  const [category, setCategory] = useState<WasteCategory>('clean');
-  const [zoneName, setZoneName] = useState('');
-
-  useEffect(() => {
-    if (pendingCapture) {
-      setScore(pendingCapture.score);
-      setCategory(
-        pendingCapture.score <= 3
-          ? 'clean'
-          : pendingCapture.score <= 6
-            ? 'recyclable'
-            : 'mixed'
-      );
-      setZoneName('');
-    }
-  }, [pendingCapture]);
+  useModalOverlay(Boolean(pendingCapture));
 
   const t = copy[language];
+  const score = pendingCapture?.score ?? 1;
+  const detections = pendingCapture?.detections ?? [];
+  const category = inferCategoryFromCapture(score, detections);
+  const zoneEval = pendingCapture?.zoneEvaluation;
 
-  const categories: Array<{ id: WasteCategory; labelRo: string; labelEn: string; defaultScore: number }> = [
-    { id: 'clean', labelRo: 'Zonă curată', labelEn: 'Clean area', defaultScore: 1 },
-    { id: 'recyclable', labelRo: 'Reciclabil', labelEn: 'Recyclable', defaultScore: 4 },
-    { id: 'organic', labelRo: 'Organic', labelEn: 'Organic', defaultScore: 6 },
-    { id: 'mixed', labelRo: 'Deșeuri mixte', labelEn: 'Mixed waste', defaultScore: 8 },
-  ];
+  const categoryLabels: Record<WasteCategory, { ro: string; en: string }> = {
+    clean: { ro: 'Zonă curată', en: 'Clean area' },
+    recyclable: { ro: 'Reciclabil', en: 'Recyclable' },
+    organic: { ro: 'Organic', en: 'Organic' },
+    mixed: { ro: 'Deșeuri mixte', en: 'Mixed waste' },
+  };
+  const defaultTitle = language === 'ro' ? categoryLabels[category].ro : categoryLabels[category].en;
+  const detectionCount = detections.length;
+  const detectionSummary =
+    detectionCount === 0
+      ? (language === 'ro' ? 'Niciun deșeu detectat automat' : 'No waste detected automatically')
+      : detectionCount === 1
+        ? (language === 'ro' ? '1 deșeu detectat automat' : '1 waste item detected automatically')
+        : (language === 'ro' ? `${detectionCount} deșeuri detectate automat` : `${detectionCount} waste items detected automatically`);
 
-  const currentCat = categories.find((c) => c.id === category) || categories[0];
-  const defaultTitle = language === 'ro' ? currentCat.labelRo : currentCat.labelEn;
+  const canSave = zoneEval ? zoneEval.canSave : true;
+  const isBlocked = Boolean(zoneEval && !zoneEval.canSave);
+  const isMotivation = Boolean(zoneEval?.isMotivationBonus);
+  const earnedPts = zoneEval?.points ?? 0;
 
   return (
     <Sheet
@@ -74,61 +97,30 @@ export function ResultSheetModal({
               <img
                 src={pendingCapture.photoDataUrl}
                 alt="Scanned preview"
-                className="h-[54px] w-[54px] shrink-0 rounded-[14px] object-cover shadow-sm"
+                className="h-[58px] w-[58px] shrink-0 rounded-[14px] object-cover shadow-sm"
               />
             )}
-            <div className="flex-1">
-              <p className="text-[13.5px]" style={{ color: colors.secondary }}>
-                {language === 'ro'
-                  ? 'Selectează tipul zonei pentru raport'
-                  : 'Select area condition for the report'}
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-[6px]">
+                <span
+                  className="inline-flex items-center gap-[5px] rounded-full px-[10px] py-[4px] text-[12px] font-semibold"
+                  style={{
+                    backgroundColor:
+                      score <= 4 ? 'rgba(40, 205, 65, 0.14)' : score <= 7 ? 'rgba(255, 159, 10, 0.16)' : 'rgba(255, 59, 48, 0.15)',
+                    color: score <= 4 ? GREEN : score <= 7 ? '#FF9F0A' : '#FF3B30',
+                  }}
+                >
+                  <LeafFilledIcon size={12} color={score <= 4 ? GREEN : score <= 7 ? '#FF9F0A' : '#FF3B30'} />
+                  <span>{defaultTitle}</span>
+                </span>
+              </div>
+              <p className="mt-[6px] text-[13px]" style={{ color: colors.secondary }}>
+                {detectionSummary}
               </p>
             </div>
           </div>
 
-          {/* Waste Category Selector */}
-          <div className="grid grid-cols-2 gap-[8px]">
-            {categories.map((cat) => {
-              const active = category === cat.id;
-              return (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => {
-                    setCategory(cat.id);
-                    setScore(cat.defaultScore);
-                  }}
-                  className="flex h-[42px] items-center justify-center gap-[6px] rounded-[14px] border text-[13.5px] font-semibold transition-all active:scale-95"
-                  style={{
-                    backgroundColor: active
-                      ? 'rgba(40, 205, 65, 0.14)'
-                      : isDark
-                        ? 'rgba(255,255,255,0.06)'
-                        : 'rgba(120, 120, 128, 0.08)',
-                    borderColor: active ? GREEN : 'transparent',
-                    color: active ? GREEN : colors.text,
-                  }}
-                >
-                  <LeafFilledIcon size={14} color={active ? GREEN : colors.secondary} />
-                  <span>{language === 'ro' ? cat.labelRo : cat.labelEn}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Optional Area Name using Glisse Input */}
-          <Input
-            size="lg"
-            value={zoneName}
-            onValueChange={setZoneName}
-            placeholder={
-              language === 'ro' ? 'Nume zonă (opțional, ex: Parcul Central)' : 'Area name (optional)'
-            }
-            maxLength={40}
-            style={{ maxWidth: '100%' }}
-          />
-
-          {/* Pollution Score Row */}
+          {/* Automatic Pollution Score Row */}
           <div
             className="flex min-h-[64px] items-center gap-[12px] rounded-[20px] p-[13px] shadow-[0_2px_10px_rgba(0,0,0,0.045)]"
             style={{
@@ -164,44 +156,114 @@ export function ResultSheetModal({
             </span>
           </div>
 
-          {/* Points Earned Row */}
-          <div
-            className="flex min-h-[60px] items-center gap-[12px] rounded-[20px] p-[13px] shadow-[0_2px_10px_rgba(0,0,0,0.045)]"
-            style={{
-              backgroundColor: isDark ? '#2C2C2E' : '#FFFFFF',
-            }}
-          >
+          {/* Points Earned / Rate Limit / Already Reported / Starter Bonus */}
+          {isBlocked && zoneEval ? (
             <div
-              className="flex h-[40px] w-[40px] items-center justify-center rounded-[12px]"
-              style={{ backgroundColor: 'rgba(40, 205, 65, 0.14)' }}
+              className="flex min-h-[64px] items-center gap-[12px] rounded-[20px] border p-[13px]"
+              style={{
+                backgroundColor: isDark ? 'rgba(255, 69, 58, 0.14)' : 'rgba(255, 59, 48, 0.08)',
+                borderColor: 'rgba(255, 69, 58, 0.35)',
+              }}
             >
-              <StarCircleIcon size={22} bgColor={GREEN} />
+              <div
+                className="flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-[12px]"
+                style={{ backgroundColor: 'rgba(255, 69, 58, 0.18)' }}
+              >
+                {zoneEval.rateLimited ? (
+                  <Clock size={20} color="#FF453A" />
+                ) : (
+                  <AlertTriangle size={20} color="#FF453A" />
+                )}
+              </div>
+              <div className="flex-1">
+                <div className="text-[14px] font-semibold" style={{ color: '#FF453A' }}>
+                  {zoneEval.title}
+                </div>
+                <div className="text-[12.5px]" style={{ color: colors.secondary }}>
+                  {zoneEval.description}
+                </div>
+              </div>
+              <span className="tabular-nums text-[15px] font-bold" style={{ color: '#FF453A' }}>
+                0 {t.pts}
+              </span>
             </div>
-            <div className="flex-1 text-[14px] font-semibold" style={{ color: colors.text }}>
-              {t.earned}
+          ) : isMotivation && zoneEval ? (
+            <div
+              className="flex min-h-[64px] items-center gap-[12px] rounded-[20px] border p-[13px]"
+              style={{
+                backgroundColor: isDark ? 'rgba(255, 159, 10, 0.14)' : 'rgba(255, 159, 10, 0.08)',
+                borderColor: 'rgba(255, 159, 10, 0.35)',
+              }}
+            >
+              <div
+                className="flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-[12px]"
+                style={{ backgroundColor: 'rgba(255, 159, 10, 0.18)' }}
+              >
+                <Sparkles size={20} color="#FF9F0A" />
+              </div>
+              <div className="flex-1">
+                <div className="text-[14px] font-semibold" style={{ color: '#FF9F0A' }}>
+                  {zoneEval.title}
+                </div>
+                <div className="text-[12.5px]" style={{ color: colors.secondary }}>
+                  {zoneEval.description}
+                </div>
+              </div>
+              <span className="tabular-nums text-[15px] font-bold" style={{ color: '#FF9F0A' }}>
+                +{earnedPts} {t.pts}
+              </span>
             </div>
-            <span className="tabular-nums text-[15px] font-bold" style={{ color: GREEN }}>
-              +10 {t.points}
-            </span>
-          </div>
+          ) : (
+            <div
+              className="flex min-h-[60px] items-center gap-[12px] rounded-[20px] p-[13px] shadow-[0_2px_10px_rgba(0,0,0,0.045)]"
+              style={{
+                backgroundColor: isDark ? '#2C2C2E' : '#FFFFFF',
+              }}
+            >
+              <div
+                className="flex h-[40px] w-[40px] items-center justify-center rounded-[12px]"
+                style={{ backgroundColor: 'rgba(40, 205, 65, 0.14)' }}
+              >
+                <StarCircleIcon size={22} bgColor={GREEN} />
+              </div>
+              <div className="flex-1">
+                <div className="text-[14px] font-semibold" style={{ color: colors.text }}>
+                  {t.earned}
+                </div>
+                {zoneEval && (
+                  <div className="text-[12px]" style={{ color: colors.secondary }}>
+                    {zoneEval.title}
+                  </div>
+                )}
+              </div>
+              <span
+                className="tabular-nums text-[15px] font-bold"
+                style={{ color: earnedPts > 0 ? GREEN : colors.secondary }}
+              >
+                {earnedPts > 0 ? `+${earnedPts}` : '0'} {t.points}
+              </span>
+            </div>
+          )}
 
           <Button
             type="button"
             variant="filled"
-            tint={GREEN}
+            tint={canSave ? GREEN : '#8E8E93'}
             size="lg"
+            disabled={!canSave}
             icon={<CheckCircle2 size={18} />}
             className="mt-[2px] w-full !h-[50px] !text-[16px] font-semibold"
             onClick={() =>
               onSave({
                 score,
                 category,
-                title: zoneName.trim() || defaultTitle,
+                title: defaultTitle,
                 photoDataUrl: pendingCapture.photoDataUrl,
+                detections: pendingCapture.detections,
               })
             }
           >
-            {t.save}
+            {isBlocked && zoneEval ? zoneEval.title : t.save}
           </Button>
         </div>
       )}

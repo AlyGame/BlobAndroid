@@ -39,10 +39,16 @@ type CloudKitRecord = {
 
 type CloudKitDatabase = {
   saveRecords: (records: CloudKitRecord[]) => Promise<{ records: CloudKitRecord[]; hasErrors?: boolean }>;
-  performQuery: (query: {
-    recordType: string;
-    sortBy?: Array<{ fieldName: string; ascending?: boolean }>;
-  }) => Promise<{ records: CloudKitRecord[]; hasErrors?: boolean }>;
+  performQuery: (
+    query: {
+      recordType: string;
+      sortBy?: Array<{ fieldName: string; ascending?: boolean }>;
+    },
+    options?: {
+      resultsLimit?: number;
+      continuationMarker?: string;
+    }
+  ) => Promise<{ records: CloudKitRecord[]; hasErrors?: boolean; continuationMarker?: string }>;
   deleteRecords: (recordNames: string[]) => Promise<unknown>;
 };
 
@@ -50,6 +56,13 @@ type CloudKitContainer = {
   publicCloudDatabase: CloudKitDatabase;
   privateCloudDatabase: CloudKitDatabase;
   setUpAuth: () => Promise<unknown>;
+  signOut?: () => Promise<unknown>;
+  whenUserSignsIn?: () => Promise<unknown>;
+};
+
+export type CloudKitAuthState = {
+  authenticated: boolean;
+  userRecordName: string | null;
 };
 
 const STORAGE_KEYS = {
@@ -66,6 +79,7 @@ const STORAGE_KEYS = {
   partners: 'blob:partners_v1',
   rewards: 'blob:rewards_v1',
   redemptions: 'blob:redemptions_v1',
+  scanWindow: 'blob:scan_window',
   portalSession: 'blob:portal_session_v1',
 } as const;
 
@@ -94,6 +108,7 @@ export function clearAllBlobStorage(): void {
       STORAGE_KEYS.username,
       STORAGE_KEYS.reports,
       STORAGE_KEYS.notifications,
+      STORAGE_KEYS.scanWindow,
     ].forEach((k) => window.localStorage.removeItem(k));
   } catch {
     // Ignore
@@ -193,33 +208,49 @@ export function loadPersistedState(): {
     profile = null;
   }
 
+  const DEMO_REPORT_IDS = new Set([
+    'comm-sf-1',
+    'comm-sf-2',
+    'comm-ro-1',
+    'comm-ro-2',
+    'comm-ro-3',
+    'demo-user-1',
+    'demo-user-2',
+    'demo-user-3',
+    'demo-user-4',
+  ]);
+
   let reports: Report[] = [];
   try {
     const rawReports = readStorage(STORAGE_KEYS.reports);
     if (rawReports) {
-      reports = JSON.parse(rawReports) as Report[];
+      const parsed = JSON.parse(rawReports) as Report[];
+      const cleaned = parsed.filter((r) => !DEMO_REPORT_IDS.has(r.id));
+      if (cleaned.length !== parsed.length) {
+        writeStorage(STORAGE_KEYS.reports, JSON.stringify(cleaned));
+      }
+      reports = cleaned;
     }
   } catch {
     reports = [];
   }
 
-  let communityReports: Report[] = COMMUNITY_DEMO_REPORTS;
+  let communityReports: Report[] = [];
   try {
     const rawCommunity = readStorage(STORAGE_KEYS.communityReports);
     if (rawCommunity) {
-      communityReports = JSON.parse(rawCommunity) as Report[];
-    } else {
-      writeStorage(STORAGE_KEYS.communityReports, JSON.stringify(COMMUNITY_DEMO_REPORTS));
+      const parsed = JSON.parse(rawCommunity) as Report[];
+      const cleaned = parsed.filter((r) => !DEMO_REPORT_IDS.has(r.id));
+      if (cleaned.length !== parsed.length) {
+        writeStorage(STORAGE_KEYS.communityReports, JSON.stringify(cleaned));
+      }
+      communityReports = cleaned;
     }
   } catch {
-    communityReports = COMMUNITY_DEMO_REPORTS;
+    communityReports = [];
   }
 
-  const savedAppearance = readStorage(STORAGE_KEYS.appearance);
-  const appearance: Appearance =
-    savedAppearance === 'light' || savedAppearance === 'dark' || savedAppearance === 'automatic'
-      ? savedAppearance
-      : 'light';
+  const appearance: Appearance = 'dark';
 
   let notifications: NotificationSettings = {
     weeklySummary: true,
@@ -258,8 +289,8 @@ export function saveLanguageToStorage(language: Language): void {
   writeStorage(STORAGE_KEYS.language, language);
 }
 
-export function saveAppearanceToStorage(appearance: Appearance): void {
-  writeStorage(STORAGE_KEYS.appearance, appearance);
+export function saveAppearanceToStorage(_appearance: Appearance): void {
+  writeStorage(STORAGE_KEYS.appearance, 'dark');
 }
 
 export function saveNotificationsToStorage(settings: NotificationSettings): void {
@@ -378,15 +409,11 @@ export function savePartnersToStorage(partners: PartnerAccount[]): void {
 
 export function loadRewardsFromStorage(): Reward[] {
   try {
-    const raw = readStorage(STORAGE_KEYS.rewards);
-    if (raw) {
-      return JSON.parse(raw) as Reward[];
-    }
+    window.localStorage.removeItem(STORAGE_KEYS.rewards);
   } catch {
-    // fallback
+    // ignore
   }
-  writeStorage(STORAGE_KEYS.rewards, JSON.stringify(SEEDED_REWARDS));
-  return SEEDED_REWARDS;
+  return [];
 }
 
 export function saveRewardsToStorage(rewards: Reward[]): void {
@@ -520,6 +547,70 @@ async function getCloudKitContainer(config: CloudKitConfig): Promise<CloudKitCon
   return window.CloudKit.getDefaultContainer();
 }
 
+function readCloudKitUserIdentity(identity: unknown): CloudKitAuthState {
+  if (!identity || typeof identity !== 'object') {
+    return { authenticated: false, userRecordName: null };
+  }
+
+  const record = identity as { userRecordName?: unknown };
+  const userRecordName =
+    typeof record.userRecordName === 'string' && record.userRecordName.trim()
+      ? record.userRecordName
+      : null;
+
+  return {
+    authenticated: Boolean(userRecordName),
+    userRecordName,
+  };
+}
+
+export async function initializeCloudKitAuth(
+  config: CloudKitConfig
+): Promise<CloudKitAuthState> {
+  if (!config.enabled) {
+    return { authenticated: false, userRecordName: null };
+  }
+
+  const container = await getCloudKitContainer(config);
+  const identity = await container.setUpAuth();
+  const current = readCloudKitUserIdentity(identity);
+  if (!current.authenticated && container.whenUserSignsIn) {
+    void container.whenUserSignsIn().then((signedInIdentity) => {
+      const next = readCloudKitUserIdentity(signedInIdentity);
+      window.dispatchEvent(
+        new CustomEvent<CloudKitAuthState>('blob-cloudkit-auth-changed', { detail: next })
+      );
+    });
+  }
+  window.dispatchEvent(
+    new CustomEvent<CloudKitAuthState>('blob-cloudkit-auth-changed', { detail: current })
+  );
+  return current;
+}
+
+export async function ensureCloudKitAuthenticated(
+  config: CloudKitConfig
+): Promise<CloudKitAuthState> {
+  const auth = await initializeCloudKitAuth(config);
+  if (!auth.authenticated) {
+    throw new Error(
+      'Autentifică-te cu Apple în secțiunea CloudKit pentru a șterge sau modifica înregistrări.'
+    );
+  }
+  return auth;
+}
+
+export async function signOutCloudKit(
+  config: CloudKitConfig
+): Promise<CloudKitAuthState> {
+  if (!config.enabled) {
+    return { authenticated: false, userRecordName: null };
+  }
+  const container = await getCloudKitContainer(config);
+  if (container.signOut) await container.signOut();
+  return { authenticated: false, userRecordName: null };
+}
+
 export async function testCloudKitConnection(config: CloudKitConfig): Promise<{
   ok: boolean;
   message: string;
@@ -527,7 +618,7 @@ export async function testCloudKitConnection(config: CloudKitConfig): Promise<{
   try {
     const container = await getCloudKitContainer(config);
     await container.publicCloudDatabase.performQuery({
-      recordType: 'EcoReport',
+      recordType: 'EnvReport',
     });
     return { ok: true, message: 'CloudKit connected' };
   } catch (err) {
@@ -544,19 +635,18 @@ export async function syncReportToCloudKit(
   const container = await getCloudKitContainer(config);
   const res = await container.publicCloudDatabase.saveRecords([
     {
-      recordType: 'EcoReport',
+      recordType: 'EnvReport',
       recordName: report.cloudKitRecordName || `report_${report.id}`,
       fields: {
-        reportId: { value: report.id },
-        score: { value: report.score },
-        title: { value: report.title },
-        place: { value: report.place },
         latitude: { value: report.lat },
         longitude: { value: report.lng },
-        category: { value: report.category || 'clean' },
-        status: { value: report.status || 'reported' },
-        ownerUsername: { value: report.ownerUsername || 'blob' },
-        createdAtMs: { value: report.timestamp },
+        pollutionScore: { value: report.score },
+        detectionResult: { value: report.title },
+        timestamp: { value: report.timestamp },
+        username: { value: report.ownerUsername || 'blob' },
+        pointsEarned: { value: 10 },
+        frequencyTitle: { value: report.category || 'clean' },
+        frequencyDescription: { value: report.place || '' },
       },
     },
   ]);
@@ -569,28 +659,374 @@ export async function deleteReportFromCloudKit(
   recordName: string
 ): Promise<void> {
   if (!config.enabled || !recordName) return;
+  await ensureCloudKitAuthenticated(config);
   const container = await getCloudKitContainer(config);
-  await container.publicCloudDatabase.deleteRecords([recordName]);
+  const result = await container.publicCloudDatabase.deleteRecords([recordName]) as {
+    hasErrors?: boolean;
+    records?: Array<{ serverErrorCode?: string; reason?: string }>;
+  };
+  const failed = result.records?.find((record) => record.serverErrorCode);
+  if (result.hasErrors || failed) {
+    throw new Error(failed?.reason || failed?.serverErrorCode || 'CloudKit deletion failed.');
+  }
+}
+
+const RESERVED_USERNAMES = new Set([
+  'eu',
+  'admin',
+  'blob',
+  'system',
+  'support',
+  'official',
+  'moderator',
+]);
+
+// Substring patterns blocked even with separators/leetspeak (e.g. adolf_hitler, h1tler, etc.)
+const BANNED_USERNAME_SUBSTRINGS = [
+  'hitler',
+  'adolf',
+  'nazi',
+  'nazism',
+  'swastika',
+  'svastica',
+  'heil',
+  'gestapo',
+  'holocaust',
+  'auschwitz',
+  'stalin',
+  'mussolini',
+  'himmler',
+  'goebbels',
+  'goring',
+  'kkk',
+  'nigger',
+  'nigga',
+  'faggot',
+  'retard',
+  'pula',
+  'muie',
+  'pizda',
+  'curva',
+  'fut',
+  'coae',
+  'laba',
+  'fuck',
+  'shit',
+  'bitch',
+  'asshole',
+  'cunt',
+  'dick',
+  'pussy',
+  'terrorist',
+  'isis',
+];
+
+function normalizeForModeration(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/0/g, 'o')
+    .replace(/1/g, 'i')
+    .replace(/3/g, 'e')
+    .replace(/4/g, 'a')
+    .replace(/5/g, 's')
+    .replace(/7/g, 't')
+    .replace(/[^a-z]/g, '');
+}
+
+export function isBannedUsername(raw: string): boolean {
+  const normalized = normalizeForModeration(raw);
+  if (!normalized) return false;
+  return BANNED_USERNAME_SUBSTRINGS.some((term) => normalized.includes(term));
+}
+
+const DEVICE_UUID_KEY = 'blob:device_uuid';
+const REGISTERED_USERNAMES_KEY = 'blob:registered_usernames';
+
+export type UsernameStatus =
+  | { status: 'available' }
+  | { status: 'invalid' }
+  | { status: 'reserved' }
+  | { status: 'takenByOther' }
+  | { status: 'ownedByCurrent'; displayName: string };
+
+/** Mirrors BlobIOS `String.sanitizedUsername`: lowercase, no leading @, alphanumeric + _ + . */
+export function sanitizeUsername(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/^@+/, '')
+    .replace(/[^a-z0-9_.]/g, '');
+}
+
+export function getOrCreateDeviceUUID(): string {
+  const existing = readStorage(DEVICE_UUID_KEY);
+  if (existing) return existing;
+  const generated =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `dev_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+  try {
+    window.localStorage.setItem(DEVICE_UUID_KEY, generated);
+  } catch {
+    // ignore storage errors
+  }
+  return generated;
+}
+
+async function signDevicePayload(payload: string): Promise<string> {
+  try {
+    if (typeof crypto !== 'undefined' && crypto.subtle) {
+      const data = new TextEncoder().encode(payload);
+      const digest = await crypto.subtle.digest('SHA-256', data);
+      return Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    }
+  } catch {
+    // fallback below
+  }
+  return '';
+}
+
+/**
+ * Mirrors BlobIOS `CloudKitService.checkUsernameStatus`.
+ * Validates format, reserved names, and checks CloudKit `UserIdentity` record `user_<clean>`.
+ */
+export async function checkUsernameStatus(
+  config: CloudKitConfig,
+  username: string
+): Promise<UsernameStatus> {
+  const clean = sanitizeUsername(username);
+  if (!clean || username.includes(' ') || clean.length < 3 || clean.length > 20) {
+    return { status: 'invalid' };
+  }
+  if (RESERVED_USERNAMES.has(clean) || isBannedUsername(username) || isBannedUsername(clean)) {
+    return { status: 'reserved' };
+  }
+  if (!config.enabled) {
+    return { status: 'available' };
+  }
+
+  try {
+    const container = await getCloudKitContainer(config);
+    const recordName = `user_${clean}`;
+    const res = await container.publicCloudDatabase.performQuery({
+      recordType: 'UserIdentity',
+    });
+    const record = (res.records || []).find((r) => r.recordName === recordName);
+    if (!record) {
+      return { status: 'available' };
+    }
+
+    const f = record.fields || {};
+    const ownerDeviceUUID = String(f.deviceUUID?.value || '');
+    const displayName = String(f.displayName?.value || clean);
+    const localDeviceUUID = getOrCreateDeviceUUID();
+
+    if (ownerDeviceUUID && ownerDeviceUUID === localDeviceUUID) {
+      return { status: 'ownedByCurrent', displayName };
+    }
+
+    if (!ownerDeviceUUID) {
+      const localUser = sanitizeUsername(readStorage(STORAGE_KEYS.username) || '');
+      if (localUser === clean) {
+        return { status: 'ownedByCurrent', displayName };
+      }
+      return { status: 'takenByOther' };
+    }
+
+    return { status: 'takenByOther' };
+  } catch {
+    return { status: 'available' };
+  }
+}
+
+export async function isUsernameAvailable(
+  config: CloudKitConfig,
+  username: string
+): Promise<boolean> {
+  const res = await checkUsernameStatus(config, username);
+  return res.status === 'available' || res.status === 'ownedByCurrent';
+}
+
+/**
+ * Mirrors BlobIOS `CloudKitService.registerUserIdentity`.
+ * Persists locally and writes a signed `UserIdentity` record (`user_<clean>`) to CloudKit.
+ */
+export async function registerUserIdentity(
+  config: CloudKitConfig,
+  profile: UserProfile,
+  referredBy?: string
+): Promise<void> {
+  const clean = sanitizeUsername(profile.username);
+  if (!clean) return;
+
+  const displayName = (profile.firstName || clean).trim();
+
+  // 1. Track registered usernames locally
+  try {
+    const rawList = readStorage(REGISTERED_USERNAMES_KEY);
+    const list: string[] = rawList ? JSON.parse(rawList) : [];
+    if (!list.includes(clean)) {
+      list.push(clean);
+      window.localStorage.setItem(REGISTERED_USERNAMES_KEY, JSON.stringify(list));
+    }
+  } catch {
+    // ignore storage errors
+  }
+
+  if (!config.enabled) return;
+
+  const deviceUUID = getOrCreateDeviceUUID();
+  const signPayload = `${clean}:${deviceUUID}`;
+  const deviceSignature = await signDevicePayload(signPayload);
+  const recordName = `user_${clean}`;
+  const now = Date.now();
+
+  const container = await getCloudKitContainer(config);
+
+  // Prevent overwriting an identity owned by another device
+  try {
+    const res = await container.publicCloudDatabase.performQuery({
+      recordType: 'UserIdentity',
+    });
+    const existing = (res.records || []).find((r) => r.recordName === recordName);
+    if (existing) {
+      const existingOwner = String(existing.fields?.deviceUUID?.value || '');
+      if (existingOwner && existingOwner !== deviceUUID) {
+        return;
+      }
+    }
+  } catch {
+    // continue with save attempt if query fails
+  }
+
+  const fields: Record<string, { value: unknown }> = {
+    username: { value: clean },
+    displayName: { value: displayName },
+    deviceUUID: { value: deviceUUID },
+    devicePublicKey: { value: deviceUUID },
+    deviceSignature: { value: deviceSignature },
+    updatedAt: { value: now },
+    createdAt: { value: profile.createdAt || now },
+  };
+
+  if (referredBy) {
+    const cleanRef = sanitizeUsername(referredBy);
+    if (cleanRef) {
+      fields.referredBy = { value: cleanRef };
+    }
+  }
+
+  await container.publicCloudDatabase.saveRecords([
+    {
+      recordType: 'UserIdentity',
+      recordName,
+      fields,
+    },
+  ]);
+}
+
+/**
+ * Mirrors BlobIOS `CloudKitService.recoverAccount`.
+ */
+export async function recoverAccount(
+  config: CloudKitConfig,
+  username: string
+): Promise<string | null> {
+  const clean = sanitizeUsername(username);
+  if (!clean) return null;
+
+  const res = await checkUsernameStatus(config, clean);
+  if (res.status === 'ownedByCurrent') return res.displayName;
+  if (res.status === 'available') return clean;
+  return null;
 }
 
 export async function syncProfileToCloudKit(
   config: CloudKitConfig,
   profile: UserProfile
 ): Promise<void> {
-  if (!config.enabled) return;
+  await registerUserIdentity(config, profile);
+}
+
+function generateTransferCodeString(): string {
+  const digits = Math.floor(1000 + Math.random() * 9000);
+  return `BLB-${digits}`;
+}
+
+export async function createAccountTransferCode(
+  config: CloudKitConfig,
+  profile: UserProfile
+): Promise<{ code: string; expiresAt: number }> {
+  const code = generateTransferCodeString();
+  const expiresAt = Date.now() + 10 * 60 * 1000;
+  if (config.enabled) {
+    const container = await getCloudKitContainer(config);
+    await container.publicCloudDatabase.saveRecords([
+      {
+        recordType: 'BlobTransferCode',
+        recordName: `transfer_${code.replace(/[^A-Z0-9]/g, '')}`,
+        fields: {
+          code: { value: code },
+          username: { value: profile.username },
+          firstName: { value: profile.firstName },
+          language: { value: profile.language },
+          createdAtMs: { value: profile.createdAt },
+          expiresAtMs: { value: expiresAt },
+          used: { value: 0 },
+        },
+      },
+    ]);
+  }
+  return { code, expiresAt };
+}
+
+export async function redeemAccountTransferCode(
+  config: CloudKitConfig,
+  rawCode: string
+): Promise<UserProfile> {
+  const code = rawCode.trim().toUpperCase();
+  if (!code) throw new Error('Introdu un cod de transfer valid.');
+  if (!config.enabled) {
+    throw new Error('CloudKit nu este activat.');
+  }
   const container = await getCloudKitContainer(config);
+  const res = await container.publicCloudDatabase.performQuery({
+    recordType: 'BlobTransferCode',
+  });
+  const now = Date.now();
+  const match = (res.records || []).find((rec) => {
+    const f = rec.fields || {};
+    return (
+      String(f.code?.value || '').toUpperCase() === code &&
+      Number(f.used?.value ?? 0) === 0 &&
+      Number(f.expiresAtMs?.value ?? 0) > now
+    );
+  });
+  if (!match) {
+    throw new Error('Cod invalid sau expirat.');
+  }
+  const f = match.fields || {};
+  const profile: UserProfile = {
+    username: String(f.username?.value || 'user'),
+    firstName: String(f.firstName?.value || 'Blob'),
+    language: (String(f.language?.value || 'ro') as Language),
+    passwordHash: '',
+    createdAt: Number(f.createdAtMs?.value || now),
+  };
   await container.publicCloudDatabase.saveRecords([
     {
-      recordType: 'BlobUser',
-      recordName: `user_${profile.username}`,
+      recordType: 'BlobTransferCode',
+      recordName: match.recordName,
       fields: {
-        firstName: { value: profile.firstName },
-        username: { value: profile.username },
-        language: { value: profile.language },
-        createdAtMs: { value: profile.createdAt },
+        ...f,
+        used: { value: 1 },
       },
     },
   ]);
+  saveProfileToStorage(profile);
+  return profile;
 }
 
 export async function syncPartnerToCloudKit(
@@ -649,6 +1085,7 @@ export async function deleteRewardFromCloudKit(
   recordName: string
 ): Promise<void> {
   if (!config.enabled || !recordName) return;
+  await ensureCloudKitAuthenticated(config);
   const container = await getCloudKitContainer(config);
   await container.publicCloudDatabase.deleteRecords([recordName]);
 }
@@ -684,25 +1121,62 @@ export async function fetchCommunityReportsFromCloudKit(
 ): Promise<Report[]> {
   if (!config.enabled) return [];
   const container = await getCloudKitContainer(config);
-  const res = await container.publicCloudDatabase.performQuery({
-    recordType: 'EcoReport',
-    sortBy: [{ fieldName: 'createdAtMs', ascending: false }],
-  });
+  const allRecords: CloudKitRecord[] = [];
+  let continuationMarker: string | undefined;
+  const maxPages = 20;
 
-  return (res.records || []).map((rec) => {
+  for (let page = 0; page < maxPages; page++) {
+    let res: { records: CloudKitRecord[]; hasErrors?: boolean; continuationMarker?: string };
+    try {
+      res = await container.publicCloudDatabase.performQuery(
+        {
+          recordType: 'EnvReport',
+          sortBy: [{ fieldName: 'timestamp', ascending: false }],
+        },
+        {
+          resultsLimit: 200,
+          ...(continuationMarker ? { continuationMarker } : {}),
+        }
+      );
+    } catch {
+      res = await container.publicCloudDatabase.performQuery(
+        { recordType: 'EnvReport' },
+        {
+          resultsLimit: 200,
+          ...(continuationMarker ? { continuationMarker } : {}),
+        }
+      );
+    }
+    if (res.records?.length) {
+      allRecords.push(...res.records);
+    }
+    if (!res.continuationMarker || !res.records?.length) {
+      break;
+    }
+    continuationMarker = res.continuationMarker;
+  }
+
+  return allRecords.map((rec) => {
     const f = rec.fields || {};
-    const ts = Number(f.createdAtMs?.value || Date.now());
+    const rawTs = f.timestamp?.value ?? f.createdAtMs?.value;
+    const ts =
+      typeof rawTs === 'number'
+        ? rawTs
+        : typeof rawTs === 'string'
+          ? Date.parse(rawTs) || Date.now()
+          : Date.now();
     const statusRaw = String(f.status?.value || 'reported');
+    const score = Number(f.pollutionScore?.value ?? f.score?.value ?? 2);
     return {
-      id: String(f.reportId?.value || rec.recordName || ts),
-      score: Number(f.score?.value ?? 2),
-      title: String(f.title?.value || 'Community Scan'),
+      id: String(rec.recordName || f.reportId?.value || ts),
+      score,
+      title: String(f.detectionResult?.value || f.title?.value || 'Community Scan'),
       date: new Date(ts).toLocaleDateString(),
       timestamp: ts,
-      place: String(f.place?.value || 'CloudKit'),
+      place: String(f.place?.value || ''),
       lat: Number(f.latitude?.value ?? 44.4268),
       lng: Number(f.longitude?.value ?? 26.1025),
-      ownerUsername: String(f.ownerUsername?.value || 'community'),
+      ownerUsername: String(f.username?.value || f.ownerUsername?.value || 'community'),
       status:
         statusRaw === 'cleaned' || statusRaw === 'archived' ? statusRaw : 'reported',
       isCommunity: true,
@@ -715,28 +1189,32 @@ export async function fetchRewardsFromCloudKit(
   config: CloudKitConfig
 ): Promise<Reward[]> {
   if (!config.enabled) return [];
-  const container = await getCloudKitContainer(config);
-  const res = await container.publicCloudDatabase.performQuery({
-    recordType: 'BlobReward',
-    sortBy: [{ fieldName: 'createdAtMs', ascending: false }],
-  });
+  try {
+    const container = await getCloudKitContainer(config);
+    const res = await container.publicCloudDatabase.performQuery({
+      recordType: 'BlobReward',
+      sortBy: [{ fieldName: 'createdAtMs', ascending: false }],
+    });
 
-  return (res.records || []).map((rec) => {
-    const f = rec.fields || {};
-    return {
-      id: String(f.rewardId?.value || rec.recordName || Date.now()),
-      partnerId: String(f.partnerId?.value || ''),
-      partnerName: String(f.partnerName?.value || 'Partner'),
-      title: String(f.title?.value || 'Eco Reward'),
-      description: String(f.description?.value || ''),
-      pointsCost: Number(f.pointsCost?.value ?? 20),
-      category: (String(f.category?.value || 'eco') as Reward['category']),
-      active: Number(f.active?.value ?? 1) === 1,
-      redemptionCount: Number(f.redemptionCount?.value ?? 0),
-      createdAt: Number(f.createdAtMs?.value || Date.now()),
-      cloudKitRecordName: rec.recordName,
-    };
-  });
+    return (res.records || []).map((rec) => {
+      const f = rec.fields || {};
+      return {
+        id: String(f.rewardId?.value || rec.recordName || Date.now()),
+        partnerId: String(f.partnerId?.value || ''),
+        partnerName: String(f.partnerName?.value || 'Partner'),
+        title: String(f.title?.value || 'Eco Reward'),
+        description: String(f.description?.value || ''),
+        pointsCost: Number(f.pointsCost?.value ?? 20),
+        category: (String(f.category?.value || 'eco') as Reward['category']),
+        active: Number(f.active?.value ?? 1) === 1,
+        redemptionCount: Number(f.redemptionCount?.value ?? 0),
+        createdAt: Number(f.createdAtMs?.value || Date.now()),
+        cloudKitRecordName: rec.recordName,
+      };
+    });
+  } catch {
+    return [];
+  }
 }
 
 export const COMMUNITY_DEMO_REPORTS: Report[] = [

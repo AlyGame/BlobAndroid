@@ -1,27 +1,133 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ImagePlus, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { copy, GREEN } from '../copy';
 import type { Language } from '../types';
-import { ViewfinderIcon } from './BlobIcons';
+import { useModalOverlay } from '../utils/modalOverlay';
+import { isAndroidDevice } from '../utils/platform';
+import {
+  isNativeCameraAvailable,
+  openNativeCamera,
+  updateNativeDetectionState,
+  dismissNativeCamera,
+} from '../services/nativeCamera';
 
 type Props = {
   open: boolean;
   language: Language;
   onClose: () => void;
-  onCaptured: (result: { score: number; photoDataUrl?: string }) => void;
+  onCaptured: (result: { score: number; photoDataUrl?: string; detections: Array<{ label: string; confidence: number; box: number[] }> }) => void;
 };
 
 export function CameraModal({ open, language, onClose, onCaptured }: Props) {
+  useModalOverlay(open);
   const videoRef = useRef<HTMLVideoElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const [hasCameraStream, setHasCameraStream] = useState(false);
   const [cameraError, setCameraError] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
+  const [usingNative, setUsingNative] = useState(false);
+  const onCloseRef = useRef(onClose);
+  const onCapturedRef = useRef(onCaptured);
+  onCloseRef.current = onClose;
+  onCapturedRef.current = onCaptured;
   const t = copy[language];
 
   useEffect(() => {
     if (!open) return;
 
+    // On iOS/Android Capacitor builds, launch the native full-screen AVFoundation / CameraX modal
+    // so the camera surface is never obscured by the WebView and CoreHaptics / Vibrator haptics run natively.
+    if (isNativeCameraAvailable()) {
+      let cancelled = false;
+      let frameBusy = false;
+      let finishedNormally = false;
+      const isAndroid = isAndroidDevice();
+      setUsingNative(true);
+      setAnalyzing(false);
+
+      void (async () => {
+        try {
+          const { runWasteDetection } = await import('../services/wasteDetection');
+          const result = await openNativeCamera(
+            {
+              captureLabel: t.capture,
+              closeLabel: t.close,
+              permissionDeniedText: t.noCamera,
+              openSettingsLabel: language === 'ro' ? 'Deschide Setările' : 'Open Settings',
+              detectionIntervalMs: isAndroid ? 450 : 160,
+            },
+            (frame) => {
+              if (cancelled || finishedNormally || frameBusy) return;
+              frameBusy = true;
+              void runWasteDetection(frame.image)
+                .then((res) => {
+                  if (cancelled || finishedNormally) return;
+                  const maxConf = res.detections.reduce(
+                    (acc, d) => Math.max(acc, d.confidence),
+                    0
+                  );
+                  const isLocked = maxConf >= 0.85 || res.detections.some((d) => d.confidence >= 0.85);
+                  void updateNativeDetectionState(maxConf, isLocked);
+                })
+                .catch(() => {
+                  // Silently ignore per-frame inference hiccups during live preview
+                })
+                .finally(() => {
+                  frameBusy = false;
+                });
+            }
+          );
+
+          finishedNormally = true;
+          if (cancelled) return;
+          if (result.cancelled) {
+            onCloseRef.current();
+            return;
+          }
+
+          setAnalyzing(true);
+          try {
+            const detection = await runWasteDetection(result.image, true);
+            if (!cancelled) {
+              onCapturedRef.current({
+                score: detection.score,
+                photoDataUrl: result.image,
+                detections: detection.detections,
+              });
+            }
+          } catch (err) {
+            console.error('Waste model inference failed:', err);
+            if (!cancelled) {
+              window.alert(
+                language === 'ro'
+                  ? 'Analiza nu a reușit. Verifică dacă serviciul modelului este configurat și încearcă din nou.'
+                  : 'Analysis failed. Check that the model service is configured and try again.'
+              );
+              onCloseRef.current();
+            }
+          } finally {
+            if (!cancelled) setAnalyzing(false);
+          }
+        } catch (err) {
+          finishedNormally = true;
+          console.error('Native camera failed:', err);
+          if (!cancelled) {
+            setUsingNative(false);
+            setCameraError(true);
+            onCloseRef.current();
+          }
+        }
+      })();
+
+      return () => {
+        cancelled = true;
+        setUsingNative(false);
+        if (!finishedNormally) {
+          void dismissNativeCamera();
+        }
+      };
+    }
+
+    setUsingNative(false);
     let active = true;
     let mediaStream: MediaStream | null = null;
     setCameraError(false);
@@ -55,18 +161,31 @@ export function CameraModal({ open, language, onClose, onCaptured }: Props) {
         mediaStream.getTracks().forEach((track) => track.stop());
       }
     };
-  }, [open]);
+  }, [open, language]);
 
   if (!open) return null;
+  if (usingNative) return null;
 
   const completeScan = (photoDataUrl?: string) => {
     setAnalyzing(true);
-    window.setTimeout(() => {
-      setAnalyzing(false);
-      // Score 1..6 for mostly clean/moderate scans, user can refine in ResultSheetModal
-      const estimatedScore = Math.floor(Math.random() * 5) + 1;
-      onCaptured({ score: estimatedScore, photoDataUrl });
-    }, 650);
+    // Capacitor camera frames currently use the shared browser inference path; never
+    // fabricate a score when the native runtime has not been installed.
+    void (async () => {
+      try {
+        if (!photoDataUrl) throw new Error('No image available for inference');
+        const { runWasteDetection } = await import('../services/wasteDetection');
+        const result = await runWasteDetection(photoDataUrl, true);
+        onCaptured({ score: result.score, photoDataUrl, detections: result.detections });
+      } catch (error) {
+        console.error('Waste model inference failed:', error);
+        setCameraError(true);
+        window.alert(language === 'ro'
+          ? 'Analiza nu a reușit. Verifică dacă serviciul modelului este configurat și încearcă din nou.'
+          : 'Analysis failed. Check that the model service is configured and try again.');
+      } finally {
+        setAnalyzing(false);
+      }
+    })();
   };
 
   const captureVideoFrame = () => {
@@ -87,31 +206,6 @@ export function CameraModal({ open, language, onClose, onCaptured }: Props) {
     completeScan(undefined);
   };
 
-  const handleFilePick = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const canvas = document.createElement('canvas');
-        const maxSide = 640;
-        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          completeScan(canvas.toDataURL('image/jpeg', 0.72));
-        } else {
-          completeScan(undefined);
-        }
-      };
-      img.src = String(reader.result);
-    };
-    reader.readAsDataURL(file);
-  };
-
   return (
     <div className="fixed inset-0 z-[1200] flex flex-col justify-between bg-black text-white">
       {hasCameraStream ? (
@@ -124,67 +218,27 @@ export function CameraModal({ open, language, onClose, onCaptured }: Props) {
         />
       ) : (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-[#101210] px-8 text-center">
-          <div className="relative flex h-[156px] w-[156px] items-center justify-center rounded-[28px] border border-white/15 bg-white/[0.04]">
-            <ViewfinderIcon size={64} color={GREEN} strokeWidth={1.8} />
-            {analyzing && (
-              <div
-                className="scan-beam absolute right-4 left-4 h-[2px] rounded-full"
-                style={{ backgroundColor: GREEN, boxShadow: `0 0 12px ${GREEN}` }}
-              />
-            )}
-          </div>
           <p className="max-w-[270px] text-[14.5px] leading-relaxed text-white/75">
             {analyzing ? t.scanning : cameraError ? t.noCamera : t.capture}
           </p>
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="flex items-center gap-2 rounded-full border border-white/20 bg-white/12 px-4 py-2.5 text-[14px] font-semibold text-white backdrop-blur-md transition-transform active:scale-95"
-          >
-            <ImagePlus size={18} color={GREEN} />
-            <span>{t.uploadPhoto}</span>
-          </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            capture="environment"
-            className="hidden"
-            onChange={handleFilePick}
-          />
         </div>
       )}
 
-      {/* Reticle Overlay on Live Camera */}
-      {hasCameraStream && (
+      {/* Subtle analyzing scan beam only when processing a capture */}
+      {analyzing && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-          <div className="relative flex h-[220px] w-[220px] items-center justify-center">
-            <ViewfinderIcon size={210} color="rgba(255,255,255,0.65)" strokeWidth={1.3} />
-            {analyzing && (
-              <div
-                className="scan-beam absolute right-4 left-4 h-[2.5px] rounded-full"
-                style={{ backgroundColor: GREEN, boxShadow: `0 0 14px ${GREEN}` }}
-              />
-            )}
-          </div>
+          <div
+            className="scan-beam absolute right-6 left-6 h-[2.5px] rounded-full"
+            style={{ backgroundColor: GREEN, boxShadow: `0 0 14px ${GREEN}` }}
+          />
         </div>
       )}
 
       {/* Top Controls */}
       <div
-        className="relative z-10 flex items-center justify-between px-[20px]"
+        className="relative z-10 flex items-center justify-end px-[20px]"
         style={{ paddingTop: 'calc(18px + env(safe-area-inset-top, 0px))' }}
       >
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
-          aria-label={t.uploadPhoto}
-          className="flex h-[44px] items-center gap-1.5 rounded-full bg-black/40 px-4 text-[13px] font-medium text-white backdrop-blur-md transition-opacity active:opacity-75"
-        >
-          <ImagePlus size={16} color={GREEN} />
-          <span>{t.uploadPhoto}</span>
-        </button>
-
         <button
           type="button"
           onClick={onClose}

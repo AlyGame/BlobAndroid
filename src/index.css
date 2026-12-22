@@ -2,12 +2,26 @@
 @import "maplibre-gl/dist/maplibre-gl.css";
 @custom-variant dark (&:where(.dark, .dark *));
 
+.blob-ios-native-map > :not(.absolute):not(.\!absolute) { visibility: hidden; }
+.blob-ios-native-map { background: transparent !important; }
+.blob-ios-native-map .blob-tabbar-dock { visibility: visible !important; }
+
+html.blob-native-map-active,
+html.blob-native-map-active body,
+html.blob-native-map-active #root,
+html.blob-native-map-active main {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+
 :root {
+  color-scheme: dark;
   --lg-fill: #28cd41;
-  --lg-on: #28cd41;
+  --lg-on: #30d158;
 }
 
 [data-theme="dark"] {
+  color-scheme: dark;
   --lg-fill: #28cd41;
   --lg-on: #30d158;
 }
@@ -24,10 +38,24 @@
     height: 100%;
     margin: 0;
     padding: 0;
+    background-color: #000000;
+    color: #ffffff;
+    color-scheme: dark;
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Plus Jakarta Sans", system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     overscroll-behavior-y: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  input,
+  textarea,
+  [contenteditable="true"] {
+    -webkit-user-select: text;
+    user-select: text;
+    -webkit-touch-callout: default;
   }
 }
 
@@ -47,7 +75,23 @@
   width: 100%;
   max-width: 440px;
   padding: 6px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(10px + constant(safe-area-inset-bottom));
   pointer-events: none;
+}
+
+/* Capacitor WKWebView can report a zero safe-area inset on some iPhones. Keep
+   the dock above the home indicator while preserving the same tab design. */
+[data-platform="ios"] .blob-tabbar-dock {
+  bottom: env(safe-area-inset-bottom, 0px);
+  bottom: constant(safe-area-inset-bottom);
+  padding-bottom: 10px;
+}
+
+[data-platform="ios"] .blob-tab-bar {
+  position: relative;
+  z-index: 1;
+  touch-action: manipulation;
+  -webkit-transform: translateZ(0);
 }
 
 .blob-tabbar-dock > .blob-tab-bar {
@@ -146,6 +190,30 @@
 
 :is([data-theme="dark"], .dark) .lg-sheet-panel.lg-glass {
   --lg-glass: rgba(28, 28, 30, 0.95);
+}
+
+/* Ensure all Glisse sheets & dialogs render above floating tab bar and map controls */
+.lg-sheet,
+.lg-dialog {
+  z-index: 2000;
+}
+
+.lg-sheet::backdrop,
+.lg-dialog::backdrop,
+.lg-sheet-scrim {
+  background: rgba(0, 0, 0, 0.42);
+}
+
+:is([data-theme="dark"], .dark) .lg-sheet::backdrop,
+:is([data-theme="dark"], .dark) .lg-dialog::backdrop,
+:is([data-theme="dark"], .dark) .lg-sheet-scrim {
+  background: rgba(0, 0, 0, 0.58);
+}
+
+/* Keep sheet panel above home indicator with safe max-height */
+.lg-sheet-panel.lg-glass {
+  bottom: max(12px, env(safe-area-inset-bottom, 0px));
+  max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 28px);
 }
 
 /* Scrollable container bottom clearance above fixed TabBar */
@@ -475,6 +543,12 @@ html:not([data-keyboard-nav="true"]) :is(
 .blob-apple-map {
   background: #f0efe9;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Plus Jakarta Sans", system-ui, sans-serif;
+  touch-action: none;
+}
+
+.blob-mobile-map .maplibregl-canvas-container,
+.blob-mobile-map .maplibregl-canvas {
+  touch-action: none;
 }
 
 .dark .maplibregl-map,
@@ -518,22 +592,22 @@ html:not([data-keyboard-nav="true"]) :is(
 @keyframes blobScreenIn {
   from {
     opacity: 0;
-    transform: translateY(8px) scale(0.99);
+    transform: translate3d(0, 6px, 0) scale(0.992);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
 @keyframes sheetSlideUp {
   from {
     opacity: 0;
-    transform: translateY(100%);
+    transform: translate3d(0, 100%, 0);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0);
   }
 }
 
@@ -570,12 +644,104 @@ html:not([data-keyboard-nav="true"]) :is(
   80% { transform: translateX(4px); }
 }
 
+@keyframes onboardingGlowDriftA {
+  0%, 100% {
+    transform: translate3d(-14px, -6px, 0) scale(0.96);
+    opacity: 0.84;
+  }
+  35% {
+    transform: translate3d(10px, 6px, 0) scale(1.08);
+    opacity: 1;
+  }
+  70% {
+    transform: translate3d(16px, -4px, 0) scale(1.02);
+    opacity: 0.9;
+  }
+}
+
+@keyframes onboardingGlowDriftB {
+  0%, 100% {
+    transform: translate3d(16px, 4px, 0) scale(1.06);
+    opacity: 0.78;
+  }
+  40% {
+    transform: translate3d(-12px, -8px, 0) scale(0.95);
+    opacity: 0.96;
+  }
+  75% {
+    transform: translate3d(-6px, 10px, 0) scale(1.11);
+    opacity: 0.88;
+  }
+}
+
+.onboarding-glow {
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 50%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 50%, transparent 100%);
+}
+
+.onboarding-glow--dark {
+  --glow-peak-a: rgba(0, 131, 75, 0.38);
+  --glow-mid-a: rgba(0, 131, 75, 0.16);
+  --glow-peak-b: rgba(47, 145, 99, 0.3);
+  --glow-mid-b: rgba(47, 145, 99, 0.12);
+}
+
+.onboarding-glow--light {
+  --glow-peak-a: rgba(0, 131, 75, 0.22);
+  --glow-mid-a: rgba(0, 131, 75, 0.09);
+  --glow-peak-b: rgba(47, 145, 99, 0.17);
+  --glow-mid-b: rgba(47, 145, 99, 0.07);
+}
+
+.onboarding-glow-orb {
+  position: absolute;
+  left: 50%;
+  border-radius: 9999px;
+  pointer-events: none;
+  will-change: transform, opacity;
+  transform: translate3d(0, 0, 0);
+}
+
+.onboarding-glow-orb-a {
+  top: calc(74px + env(safe-area-inset-top, 0px));
+  width: 320px;
+  height: 250px;
+  margin-left: -176px;
+  margin-top: -125px;
+  background: radial-gradient(
+    closest-side,
+    var(--glow-peak-a) 0%,
+    var(--glow-mid-a) 48%,
+    rgba(0, 131, 75, 0) 100%
+  );
+  filter: blur(48px);
+  animation: onboardingGlowDriftA 10s ease-in-out infinite;
+}
+
+.onboarding-glow-orb-b {
+  top: calc(92px + env(safe-area-inset-top, 0px));
+  width: 270px;
+  height: 215px;
+  margin-left: -102px;
+  margin-top: -107px;
+  background: radial-gradient(
+    closest-side,
+    var(--glow-peak-b) 0%,
+    var(--glow-mid-b) 48%,
+    rgba(47, 145, 99, 0) 100%
+  );
+  filter: blur(44px);
+  animation: onboardingGlowDriftB 12s ease-in-out infinite;
+}
+
 .tab-enter {
-  animation: blobScreenIn 240ms cubic-bezier(0.16, 1, 0.3, 1);
+  animation: blobScreenIn 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, opacity;
 }
 
 .sheet-enter {
-  animation: sheetSlideUp 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: sheetSlideUp 300ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, opacity;
 }
 
 .dialog-enter {
@@ -597,6 +763,13 @@ html:not([data-keyboard-nav="true"]) :is(
   .scan-beam {
     animation: none !important;
   }
+
+  .onboarding-glow-orb-a,
+  .onboarding-glow-orb-b {
+    animation: none !important;
+    transform: translate3d(0, 0, 0) scale(1) !important;
+    opacity: 0.92;
+  }
 }
 
 /* Custom iOS Zone Halo, Numeric Score Pin, Stem & Cluster Count Badge */
@@ -612,11 +785,12 @@ html:not([data-keyboard-nav="true"]) :is(
 
 .blob-map-zone {
   position: absolute;
-  inset: 0;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
   border-radius: 50%;
   border: 1px solid transparent;
   pointer-events: none;
-  transition: transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 .blob-map-pin-stack {
@@ -704,4 +878,93 @@ html:not([data-keyboard-nav="true"]) :is(
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
+}
+
+/* Android WebView performance optimizations (prevents lag on mid-range GPUs like Galaxy A32 5G) */
+[data-platform="android"] .blob-tab-bar,
+[data-platform="android"] .blob-tab-bar *,
+[data-platform="android"] .lg-tab-bar,
+[data-platform="android"] .lg-tab-bar *,
+[data-platform="android"] .blob-map-segmented,
+[data-platform="android"] .blob-map-segmented *,
+[data-platform="android"] .lg-segmented,
+[data-platform="android"] .lg-segmented *,
+[data-platform="android"] .lg-sheet-panel.lg-glass,
+[data-platform="android"] .backdrop-blur-md,
+[data-platform="android"] .backdrop-blur-xl,
+[data-platform="android"] .lg-glass {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  --lg-filter: none !important;
+  --lg-rim: none !important;
+  --lg-blur: 0px !important;
+}
+
+[data-platform="android"] .blob-tab-bar.lg-tab-bar > .lg-tab-bar-glass {
+  --lg-glass: rgba(24, 24, 28, 0.96);
+  background: rgba(24, 24, 28, 0.96);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+
+[data-platform="android"] .blob-tab-bar .lg-tab-lens,
+[data-platform="android"] .blob-tab-bar .lg-tab-selection {
+  filter: none !important;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+[data-platform="android"] .lg-sheet-panel.lg-glass {
+  --lg-glass: rgba(28, 28, 30, 0.99);
+  background: rgba(28, 28, 30, 0.99);
+}
+
+[data-platform="android"] .blob-map-segmented.lg-segmented > .lg-tab-bar-glass {
+  background-color: rgba(28, 34, 44, 0.95);
+}
+
+[data-platform="android"] .blob-tabbar-dock {
+  transform: translate3d(-50%, 0, 0);
+  will-change: transform;
+}
+
+/* The stem ends at the report's geographic coordinate. */
+.blob-map-anchored-stack {
+  position: absolute;
+  left: 50%;
+  bottom: 50%;
+  transform: translateX(-50%);
+}
+
+.blob-map-anchored-stack .blob-map-badge {
+  transition: box-shadow 150ms ease;
+}
+
+.blob-map-anchored-stack .blob-map-badge:hover,
+.blob-map-anchored-stack .blob-map-badge:active {
+  transform: none;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.3);
+}
+
+/* MapLibre positions the marker element; the halo fills its own marker. */
+.blob-map-zone-marker {
+  pointer-events: none;
+}
+.blob-map-zone-marker .blob-map-zone {
+  position: static;
+  transform: none;
+  box-sizing: border-box;
+}
+
+.blob-map-coordinate-pin .blob-map-badge {
+  transition: box-shadow 150ms ease;
+}
+.blob-map-coordinate-pin .blob-map-badge:hover,
+.blob-map-coordinate-pin .blob-map-badge:active {
+  transform: none;
+}
+
+.blob-map-coordinate-pin,
+.blob-map-zone-marker {
+  position: absolute;
+  top: 0;
+  left: 0;
 }

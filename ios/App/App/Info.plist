@@ -66,10 +66,14 @@
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
+	<key>UIUserInterfaceStyle</key>
+	<string>Dark</string>
+	<key>UIStatusBarStyle</key>
+	<string>UIStatusBarStyleLightContent</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Blob uses the camera to scan waste and log eco reports.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Blob lets you attach waste photos and choose a profile picture.</string>
+	<string>Blob lets you choose a profile picture.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Blob uses your location to place waste reports and center the community map.</string>
 </dict>

@@ -2,6 +2,7 @@ import React from 'react';
 import { Button, Dialog } from 'glisse';
 import type { DialogConfig, ThemeColors } from '../types';
 import { GREEN } from '../copy';
+import { useModalOverlay } from '../utils/modalOverlay';
 
 type Props = {
   dialog: DialogConfig | null;
@@ -11,6 +12,7 @@ type Props = {
 };
 
 export function AppDialog({ dialog, onClose }: Props) {
+  useModalOverlay(Boolean(dialog));
   return (
     <Dialog
       open={Boolean(dialog)}

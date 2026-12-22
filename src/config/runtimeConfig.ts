@@ -39,7 +39,7 @@ function sanitizePublicApiUrl(raw: unknown): string {
 }
 
 function sanitizeCloudKitEnv(raw: unknown): 'development' | 'production' {
-  return raw === 'production' ? 'production' : 'development';
+  return raw === 'development' ? 'development' : 'production';
 }
 
 export function getRuntimeConfig(): PublicRuntimeConfig {

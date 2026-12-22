@@ -62,6 +62,7 @@ import { MapView } from './components/MapView';
 import { RewardsView } from './components/RewardsView';
 import { ProfileView } from './components/ProfileView';
 import { CameraModal } from './components/CameraModal';
+import { evaluateZoneScan, type DetectionItem, type ZoneScanEvaluation } from './utils/zoneScoring';
 import { ResultSheetModal } from './components/ResultSheetModal';
 import { AppDialog } from './components/AppDialog';
 import {
@@ -71,7 +72,9 @@ import {
 import { PortalAuthView } from './components/PortalAuthView';
 import { PartnerDashboard } from './components/PartnerDashboard';
 import { AdminDashboard } from './components/AdminDashboard';
-import { getAppPlatform, isNativeCapacitor } from './utils/platform';
+import { getAppPlatform, isAndroidDevice, isIOSDevice, isNativeCapacitor } from './utils/platform';
+import { hasActiveModalOverlay } from './utils/modalOverlay';
+import { getDevicePosition } from './services/nativeLocation';
 
 const VALID_TABS: ReadonlySet<Tab> = new Set(['scan', 'map', 'rewards', 'profile']);
 
@@ -96,47 +99,23 @@ function getInitialPortalActive(): boolean {
   return getAppPlatform() === 'web' && window.innerWidth >= 768;
 }
 
-function getCurrentLocation(language: Language): Promise<{ lat: number; lng: number; text: string }> {
-  return new Promise((resolve) => {
-    const fallback =
-      language === 'ro'
-        ? { lat: 44.4362, lng: 26.0911, text: '44.436, 26.091' }
-        : { lat: 37.7852, lng: -122.4081, text: '37.785, -122.408' };
-    if (!navigator.geolocation) {
-      resolve(fallback);
-      return;
-    }
-
-    let settled = false;
-    const timer = window.setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        resolve(fallback);
-      }
-    }, 2500);
-
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        if (settled) return;
-        settled = true;
-        window.clearTimeout(timer);
-        const lat = pos.coords.latitude;
-        const lng = pos.coords.longitude;
-        resolve({
-          lat,
-          lng,
-          text: `${lat.toFixed(3)}, ${lng.toFixed(3)}`,
-        });
-      },
-      () => {
-        if (settled) return;
-        settled = true;
-        window.clearTimeout(timer);
-        resolve(fallback);
-      },
-      { enableHighAccuracy: false, timeout: 2200, maximumAge: 60000 }
-    );
-  });
+async function getCurrentLocation(language: Language): Promise<{ lat: number; lng: number; text: string }> {
+  const fallback =
+    language === 'ro'
+      ? { lat: 44.4362, lng: 26.0911, text: '44.436, 26.091' }
+      : { lat: 37.7852, lng: -122.4081, text: '37.785, -122.408' };
+  try {
+    const pos = await getDevicePosition(2500);
+    const lat = pos.latitude;
+    const lng = pos.longitude;
+    return {
+      lat,
+      lng,
+      text: `${lat.toFixed(3)}, ${lng.toFixed(3)}`,
+    };
+  } catch {
+    return fallback;
+  }
 }
 
 export default function App() {
@@ -154,7 +133,7 @@ export default function App() {
   const [language, setLanguage] = useState<Language>(initial.language);
   const [reports, setReports] = useState<Report[]>(initial.reports);
   const [communityReports, setCommunityReports] = useState<Report[]>(initial.communityReports);
-  const [appearance, setAppearance] = useState<Appearance>(initial.appearance);
+  const [appearance, setAppearance] = useState<Appearance>('dark');
   const [notifications, setNotifications] = useState<NotificationSettings>(
     initial.notifications
   );
@@ -167,7 +146,7 @@ export default function App() {
 
   // Rewards, Partners & Desktop Portal state
   const [partners, setPartners] = useState<PartnerAccount[]>(() => loadPartnersFromStorage());
-  const [rewards, setRewards] = useState<Reward[]>(() => loadRewardsFromStorage());
+  const [rewards, setRewards] = useState<Reward[]>([]);
   const [redemptions, setRedemptions] = useState<RewardRedemption[]>(() =>
     loadRedemptionsFromStorage()
   );
@@ -178,30 +157,43 @@ export default function App() {
     getInitialPortalActive()
   );
 
-  const [systemDark, setSystemDark] = useState<boolean>(() =>
-    typeof window !== 'undefined' && window.matchMedia
-      ? window.matchMedia('(prefers-color-scheme: dark)').matches
-      : false
-  );
-
   const [tab, setTab] = useState<Tab>(() => getInitialTab());
+  const isNativeIOS = useMemo(() => isIOSDevice() && isNativeCapacitor(), []);
+  const [hasOpenModal, setHasOpenModal] = useState<boolean>(() => hasActiveModalOverlay());
+
+  useEffect(() => {
+    const onModalChange = (e: Event) => {
+      const detail = (e as CustomEvent<{ hasOpenModal?: boolean }>).detail;
+      setHasOpenModal(Boolean(detail?.hasOpenModal));
+    };
+    window.addEventListener('blob-modal-overlay-change', onModalChange);
+    return () => window.removeEventListener('blob-modal-overlay-change', onModalChange);
+  }, []);
+
+  useEffect(() => {
+    if (!isNativeIOS) return;
+    const onNativeTab = (event: Event) => {
+      const next = (event as CustomEvent<Tab>).detail;
+      if (VALID_TABS.has(next)) {
+        setFocusReportId(null);
+        setTab(next);
+      }
+    };
+    window.addEventListener('blob-native-tab-select', onNativeTab);
+    return () => window.removeEventListener('blob-native-tab-select', onNativeTab);
+  }, [isNativeIOS]);
   const [mapFilter, setMapFilter] = useState<MapFilter>('all');
   const [focusReportId, setFocusReportId] = useState<string | null>(null);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [pendingCapture, setPendingCapture] = useState<{
     score: number;
     photoDataUrl?: string;
+    detections?: DetectionItem[];
+    zoneEvaluation?: ZoneScanEvaluation;
+    location?: { lat: number; lng: number; text: string };
   } | null>(null);
   const [dialog, setDialog] = useState<DialogConfig | null>(null);
   const [activeSheet, setActiveSheet] = useState<ActiveSheet>(null);
-
-  useEffect(() => {
-    if (!window.matchMedia) return;
-    const media = window.matchMedia('(prefers-color-scheme: dark)');
-    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
-    media.addEventListener('change', onChange);
-    return () => media.removeEventListener('change', onChange);
-  }, []);
 
   useEffect(() => {
     const onPopState = () => {
@@ -230,21 +222,18 @@ export default function App() {
     }
   }, [tab, portalActive, onboarded]);
 
-  const isDark =
-    appearance === 'dark' || (appearance === 'automatic' && systemDark);
+  const isDark = true;
 
   useEffect(() => {
     const root = document.documentElement;
-    root.setAttribute('data-theme', isDark ? 'dark' : 'light');
+    root.setAttribute('data-theme', 'dark');
     root.setAttribute('data-platform', getAppPlatform());
-    if (isDark) {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
-    }
-  }, [isDark]);
+    root.setAttribute('lang', language);
+    root.classList.add('dark');
+  }, [language]);
 
   // Sync community reports & partner rewards from Apple CloudKit JS when configured
+  // (runs on startup and refreshes map pins whenever the Map tab is opened on Android/iOS)
   useEffect(() => {
     if (!cloudKitConfig.enabled) return;
     let cancelled = false;
@@ -255,17 +244,16 @@ export default function App() {
     ])
       .then(([fetchedReports, fetchedRewards]) => {
         if (cancelled) return;
-        if (fetchedReports.length > 0) {
-          setCommunityReports(fetchedReports);
-          saveCommunityReportsToStorage(fetchedReports);
-        }
+        setCommunityReports(fetchedReports);
+        saveCommunityReportsToStorage(fetchedReports);
         if (fetchedRewards.length > 0) {
           setRewards(fetchedRewards);
           saveRewardsToStorage(fetchedRewards);
         }
         setSyncState('synced');
       })
-      .catch(() => {
+      .catch((err) => {
+        console.warn('[Blob CloudKit] Sync failed:', err);
         if (!cancelled) setSyncState('error');
       });
     return () => {
@@ -286,25 +274,59 @@ export default function App() {
 
   const t = copy[language];
 
-  const colors: ThemeColors = isDark
-    ? {
-        bg: '#000000',
-        surface: '#171719',
-        surfaceSecondary: '#242426',
-        text: '#FFFFFF',
-        secondary: '#8E8E93',
-        border: 'rgba(255, 255, 255, 0.08)',
-        nav: 'rgba(24, 24, 28, 0.80)',
-      }
-    : {
-        bg: '#F2F2F7',
-        surface: '#FFFFFF',
-        surfaceSecondary: '#EAEAEF',
-        text: '#000000',
-        secondary: '#8E8E93',
-        border: 'rgba(60, 60, 67, 0.12)',
-        nav: 'rgba(255, 255, 255, 0.84)',
-      };
+  const isNativeMapActive = isNativeIOS && onboarded && !portalActive && tab === 'map';
+
+  useEffect(() => {
+    if (!isNativeIOS) return;
+    const root = document.documentElement;
+    root.classList.toggle('blob-native-map-active', isNativeMapActive);
+    return () => {
+      root.classList.remove('blob-native-map-active');
+    };
+  }, [isNativeIOS, isNativeMapActive]);
+
+  useEffect(() => {
+    if (!isNativeIOS) return;
+    window.dispatchEvent(
+      new CustomEvent('blob-tab-sync', {
+        detail: {
+          tab,
+          onboarded,
+          visible:
+            onboarded &&
+            !activeSheet &&
+            !cameraOpen &&
+            !pendingCapture &&
+            !dialog &&
+            !hasOpenModal,
+          labels: [t.scan, t.map, t.rewardsTab, t.profileTab],
+        },
+      })
+    );
+  }, [
+    isNativeIOS,
+    onboarded,
+    tab,
+    activeSheet,
+    cameraOpen,
+    pendingCapture,
+    dialog,
+    hasOpenModal,
+    t.scan,
+    t.map,
+    t.rewardsTab,
+    t.profileTab,
+  ]);
+
+  const colors: ThemeColors = {
+    bg: '#000000',
+    surface: '#171719',
+    surfaceSecondary: '#242426',
+    text: '#FFFFFF',
+    secondary: '#8E8E93',
+    border: 'rgba(255, 255, 255, 0.08)',
+    nav: 'rgba(24, 24, 28, 0.80)',
+  };
 
   const showAlert = (title: string, message?: string) => {
     setDialog({
@@ -315,7 +337,38 @@ export default function App() {
   };
 
   const activeUsername = username || DEMO_PROFILE_DEFAULTS.username;
-  const earnedPoints = reports.length * 10;
+  const legacyPoints = useMemo(() => {
+    const winVal =
+      typeof window !== 'undefined'
+        ? Number((window as unknown as { __blobLegacyUserPoints?: number }).__blobLegacyUserPoints || 0)
+        : 0;
+    const storedVal = (() => {
+      try {
+        return Number(localStorage.getItem('blob:legacy_user_points') || 0);
+      } catch {
+        return 0;
+      }
+    })();
+    const resolved = Math.max(
+      Number.isFinite(winVal) ? winVal : 0,
+      Number.isFinite(storedVal) ? storedVal : 0
+    );
+    if (resolved > 0) {
+      try {
+        localStorage.setItem('blob:legacy_user_points', String(resolved));
+      } catch {
+        // ignore storage errors
+      }
+    }
+    return resolved;
+  }, [reports.length]);
+
+  // Preserve original points from BlobIOS and existing pre-migration reports (pointsEarned ?? 10).
+  const totalReportPoints = useMemo(
+    () => reports.reduce((sum, r) => sum + (typeof r.pointsEarned === 'number' ? r.pointsEarned : 10), 0),
+    [reports]
+  );
+  const earnedPoints = Math.max(legacyPoints, totalReportPoints);
   const userRedemptions = useMemo(
     () => redemptions.filter((r) => r.username === activeUsername),
     [redemptions, activeUsername]
@@ -395,8 +448,43 @@ export default function App() {
     category: WasteCategory;
     title: string;
     photoDataUrl?: string;
+    detections?: DetectionItem[];
   }) => {
-    const loc = await getCurrentLocation(language);
+    const loc = pendingCapture?.location ?? await getCurrentLocation(language);
+    const allReports = [...reports, ...communityReports];
+    const hasUsedMotivationBonus = (() => {
+      try {
+        return localStorage.getItem('blob:motivation_bonus_used') === '1';
+      } catch {
+        return false;
+      }
+    })();
+
+    const zoneEval = evaluateZoneScan({
+      lat: loc.lat,
+      lng: loc.lng,
+      detections: payload.detections ?? pendingCapture?.detections ?? [],
+      reports: allReports,
+      userReports: reports,
+      hasUsedMotivationBonus,
+      language,
+    });
+
+    // Block anti-spam (max 3 reports / 4 min) or already-reported/saturated zones (> 20 reports)
+    if (!zoneEval.canSave) {
+      setPendingCapture(null);
+      showAlert(zoneEval.title, zoneEval.description);
+      return;
+    }
+
+    if (zoneEval.isMotivationBonus) {
+      try {
+        localStorage.setItem('blob:motivation_bonus_used', '1');
+      } catch {
+        // ignore storage errors
+      }
+    }
+
     const now = Date.now();
     const newReport: Report = {
       id: `${now}`,
@@ -411,6 +499,7 @@ export default function App() {
       status: 'reported',
       photoDataUrl: payload.photoDataUrl,
       ownerUsername: username || 'blob',
+      pointsEarned: zoneEval.points,
     };
 
     const updated = [newReport, ...reports];
@@ -636,30 +725,83 @@ export default function App() {
     }
   };
 
+  const removeReportsLocally = (ids: Set<string>) => {
+    setReports((prev) => {
+      const next = prev.filter((r) => !ids.has(r.id));
+      saveReportsToStorage(next);
+      return next;
+    });
+    setCommunityReports((prev) => {
+      const next = prev.filter((r) => !ids.has(r.id));
+      saveCommunityReportsToStorage(next);
+      return next;
+    });
+  };
+
   const handleDeleteReportAdmin = async (reportId: string) => {
-    const target =
-      reports.find((r) => r.id === reportId) ||
-      communityReports.find((r) => r.id === reportId);
-
-    if (reports.some((r) => r.id === reportId)) {
-      const nextReports = reports.filter((r) => r.id !== reportId);
-      setReports(nextReports);
-      saveReportsToStorage(nextReports);
-    }
-    if (communityReports.some((r) => r.id === reportId)) {
-      const nextCommunity = communityReports.filter((r) => r.id !== reportId);
-      setCommunityReports(nextCommunity);
-      saveCommunityReportsToStorage(nextCommunity);
-    }
-
-    if (cloudKitConfig.enabled && target?.cloudKitRecordName) {
+    const target = [...reports, ...communityReports].find((r) => r.id === reportId);
+    if (!target) throw new Error('Raportarea nu mai este disponibilă.');
+    if (cloudKitConfig.enabled && target.cloudKitRecordName) {
       setSyncState('connecting');
       try {
         await deleteReportFromCloudKit(cloudKitConfig, target.cloudKitRecordName);
         setSyncState('synced');
-      } catch {
+      } catch (error) {
+        console.error('[Blob delete] Single report failed', {
+          reportId,
+          recordName: target.cloudKitRecordName,
+          environment: cloudKitConfig.environment,
+          error: error instanceof Error ? error.message : String(error),
+        });
         setSyncState('error');
+        throw error;
       }
+    }
+    removeReportsLocally(new Set([reportId]));
+  };
+
+  const handleDeleteReportsAdminBatch = async (reportIds: string[]) => {
+    const deleted = new Set<string>();
+    const failed: string[] = [];
+    const targets = new Map([...reports, ...communityReports].map((r) => [r.id, r]));
+    console.info('[Blob delete] Batch started', {
+      count: new Set(reportIds).size,
+      cloudKitEnabled: cloudKitConfig.enabled,
+      environment: cloudKitConfig.environment,
+    });
+    if (cloudKitConfig.enabled) setSyncState('connecting');
+    for (const id of new Set(reportIds)) {
+      const target = targets.get(id);
+      if (!target) {
+        console.error('[Blob delete] Report not found', { reportId: id });
+        failed.push(id);
+        continue;
+      }
+      try {
+        if (cloudKitConfig.enabled && target.cloudKitRecordName) {
+          await deleteReportFromCloudKit(cloudKitConfig, target.cloudKitRecordName);
+        }
+        deleted.add(id);
+        console.info('[Blob delete] Report deleted', {
+          reportId: id,
+          recordName: target.cloudKitRecordName ?? null,
+          localOnly: !cloudKitConfig.enabled || !target.cloudKitRecordName,
+        });
+      } catch (error) {
+        failed.push(id);
+        console.error('[Blob delete] Report failed', {
+          reportId: id,
+          recordName: target.cloudKitRecordName ?? null,
+          environment: cloudKitConfig.environment,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    console.info('[Blob delete] Batch finished', { deleted: deleted.size, failed: failed.length, failedIds: failed });
+    removeReportsLocally(deleted);
+    if (cloudKitConfig.enabled) setSyncState(failed.length ? 'error' : 'synced');
+    if (failed.length) {
+      throw new Error(`Șterse: ${deleted.size}. Eșuate: ${failed.length}.`);
     }
   };
 
@@ -742,10 +884,8 @@ export default function App() {
         await syncRewardToCloudKit(cloudKitConfig, reward);
       }
       const community = await fetchCommunityReportsFromCloudKit(cloudKitConfig);
-      if (community.length > 0) {
-        setCommunityReports(community);
-        saveCommunityReportsToStorage(community);
-      }
+      setCommunityReports(community);
+      saveCommunityReportsToStorage(community);
       setSyncState('synced');
       showAlert('Blob', t.cloudkitConnected);
     } catch (err) {
@@ -795,6 +935,7 @@ export default function App() {
             syncState={syncState}
             onUpdateReportStatus={handleUpdateReportStatus}
             onDeleteReportAdmin={handleDeleteReportAdmin}
+            onDeleteReportsAdminBatch={handleDeleteReportsAdminBatch}
             onUpdatePartnerStatus={handleUpdatePartnerStatus}
             onDeletePartner={handleDeletePartner}
             onToggleRewardActive={handleToggleRewardActive}
@@ -819,7 +960,7 @@ export default function App() {
     <div
       className="flex h-[100dvh] w-full justify-center overflow-hidden"
       style={{
-        backgroundColor: isDark ? '#000000' : '#E5E5EA',
+        backgroundColor: isNativeMapActive ? 'transparent' : isDark ? '#000000' : '#E5E5EA',
       }}
     >
       {/* Discrete Desktop-Only Entry Point to Partner & Admin Portal */}
@@ -836,8 +977,8 @@ export default function App() {
       </div>
 
       <div
-        className="relative flex h-full w-full max-w-[440px] flex-col overflow-hidden sm:shadow-[0_24px_60px_rgba(0,0,0,0.18)]"
-        style={{ backgroundColor: colors.bg }}
+        className="relative flex h-full w-full max-w-[440px] flex-col overflow-hidden"
+        style={{ backgroundColor: isNativeMapActive ? 'transparent' : colors.bg }}
       >
         {!onboarded ? (
           <div className="no-scrollbar h-full overflow-y-auto">
@@ -974,7 +1115,88 @@ export default function App() {
               )}
             </main>
 
-            {/* Floating Glisse Liquid Glass 4-Tab Bar (Scan · Map · Rewards · Profile) */}
+            {/* Sticky lightweight 4-tab bar on Android (replaces heavy glisse liquid glass slider for smooth 60fps) */}
+            {!isNativeIOS && isAndroidDevice() && (
+              <nav
+                aria-label={language === 'ro' ? 'Navigare principală' : 'Primary navigation'}
+                className="pointer-events-auto fixed bottom-0 left-0 right-0 z-[1100] flex items-center justify-around border-t"
+                style={{
+                  backgroundColor: isDark ? '#121214' : '#ffffff',
+                  borderColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.08)',
+                  paddingTop: '8px',
+                  paddingBottom: 'max(10px, env(safe-area-inset-bottom, 0px))',
+                }}
+              >
+                {(
+                  [
+                    {
+                      value: 'scan' as Tab,
+                      label: t.scan,
+                      icon: (
+                        <svg viewBox="0 0 24 24" className="h-[22px] w-[22px]" fill="none" stroke="currentColor" strokeWidth={2.1} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2" />
+                          <circle cx="12" cy="12" r="2.2" fill={tab === 'scan' ? 'currentColor' : 'none'} />
+                        </svg>
+                      ),
+                    },
+                    {
+                      value: 'map' as Tab,
+                      label: t.map,
+                      icon: (
+                        <svg viewBox="0 0 24 24" className="h-[22px] w-[22px]" fill={tab === 'map' ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3V6z" />
+                          <path d="M9 3v15M15 6v15" stroke={tab === 'map' ? (isDark ? '#121214' : '#ffffff') : 'currentColor'} strokeWidth={1.8} />
+                        </svg>
+                      ),
+                    },
+                    {
+                      value: 'rewards' as Tab,
+                      label: t.rewardsTab,
+                      icon: (
+                        <svg viewBox="0 0 24 24" className="h-[22px] w-[22px]" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <rect x="3" y="8" width="18" height="4" rx="1" fill={tab === 'rewards' ? 'currentColor' : 'none'} />
+                          <path d="M12 8v13" />
+                          <path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7" fill={tab === 'rewards' ? 'currentColor' : 'none'} fillOpacity={tab === 'rewards' ? 0.22 : 0} />
+                          <path d="M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5" />
+                        </svg>
+                      ),
+                    },
+                    {
+                      value: 'profile' as Tab,
+                      label: t.profileTab,
+                      icon: (
+                        <svg viewBox="0 0 24 24" className="h-[22px] w-[22px]" fill={tab === 'profile' ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <circle cx="12" cy="8" r="4" />
+                          <path d="M5 20a7 7 0 0 1 14 0" />
+                        </svg>
+                      ),
+                    },
+                  ]
+                ).map((item) => {
+                  const active = tab === item.value;
+                  return (
+                    <button
+                      key={item.value}
+                      type="button"
+                      onClick={() => {
+                        setFocusReportId(null);
+                        setTab(item.value);
+                      }}
+                      className="flex min-w-0 flex-1 flex-col items-center justify-center gap-1 py-0.5 text-[11px] font-semibold active:opacity-70"
+                      style={{
+                        color: active ? (isDark ? '#30d158' : '#0b8f3a') : isDark ? 'rgba(245,245,247,0.72)' : 'rgba(24,24,27,0.62)',
+                      }}
+                    >
+                      {item.icon}
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </nav>
+            )}
+
+            {/* Floating Glisse Liquid Glass 4-Tab Bar (Scan · Map · Rewards · Profile) — hidden on native iOS and Android */}
+            {!isNativeIOS && !isAndroidDevice() && (
             <div className="blob-tabbar-dock">
               <TabBar
                 aria-label={language === 'ro' ? 'Navigare principală' : 'Primary navigation'}
@@ -1077,6 +1299,7 @@ export default function App() {
                 ]}
               />
             </div>
+            )}
 
             <CameraModal
               open={cameraOpen}
@@ -1084,7 +1307,30 @@ export default function App() {
               onClose={() => setCameraOpen(false)}
               onCaptured={(capture) => {
                 setCameraOpen(false);
-                setPendingCapture(capture);
+                void (async () => {
+                  const loc = await getCurrentLocation(language);
+                  const hasUsedMotivationBonus = (() => {
+                    try {
+                      return localStorage.getItem('blob:motivation_bonus_used') === '1';
+                    } catch {
+                      return false;
+                    }
+                  })();
+                  const zoneEvaluation = evaluateZoneScan({
+                    lat: loc.lat,
+                    lng: loc.lng,
+                    detections: capture.detections,
+                    reports: [...reports, ...communityReports],
+                    userReports: reports,
+                    hasUsedMotivationBonus,
+                    language,
+                  });
+                  setPendingCapture({
+                    ...capture,
+                    zoneEvaluation,
+                    location: loc,
+                  });
+                })();
               }}
             />
 
@@ -1109,9 +1355,9 @@ export default function App() {
             saveLanguageToStorage(next);
           }}
           appearance={appearance}
-          onSelectAppearance={(next) => {
-            setAppearance(next);
-            saveAppearanceToStorage(next);
+          onSelectAppearance={() => {
+            setAppearance('dark');
+            saveAppearanceToStorage('dark');
           }}
           colors={colors}
           isDark={isDark}

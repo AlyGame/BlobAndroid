@@ -67,7 +67,8 @@ export function ScanView({
     return () => window.cancelAnimationFrame(id);
   }, [targetProgress]);
 
-  const ecoScoreText = rawScore.toFixed(1);
+  const ecoScore100 = Math.round(rawScore * 10);
+  const ecoScoreText = String(Math.max(10, Math.min(100, ecoScore100)));
   const ringColor =
     rawScore >= 7.5 ? '#30D158' : rawScore >= 4.5 ? '#FF9F0A' : '#FF453A';
 
@@ -184,7 +185,7 @@ export function ScanView({
               strokeDashoffset={dashOffset}
               style={{
                 transition:
-                  'stroke-dashoffset 850ms cubic-bezier(0.22, 1, 0.36, 1), stroke 300ms ease',
+                  'stroke-dashoffset 520ms cubic-bezier(0.22, 1, 0.36, 1), stroke 240ms ease',
               }}
             />
           </svg>
@@ -200,7 +201,7 @@ export function ScanView({
               className="mt-[4px] text-[14.5px] font-normal"
               style={{ color: colors.secondary }}
             >
-              {t.outOf}
+              {language === 'ro' ? 'din 100' : 'out of 100'}
             </span>
           </div>
         </div>

@@ -303,17 +303,6 @@ export function ProfileView({
         }}
       >
         <SettingRow
-          icon={<ContrastHalfIcon size={18} color={isDark ? '#30D158' : GREEN} />}
-          label={t.appearance}
-          value={appearanceValue}
-          colors={colors}
-          isDark={isDark}
-          onClick={onChooseAppearance}
-        />
-
-        <div className="ml-[64px] h-[0.5px]" style={{ backgroundColor: colors.border }} />
-
-        <SettingRow
           icon={<Bell size={18} color={isDark ? '#30D158' : GREEN} fill={isDark ? '#30D158' : GREEN} />}
           label={t.notifications}
           colors={colors}

@@ -1,4 +1,8 @@
 import React from 'react';
+import { setWorkerUrl } from 'maplibre-gl';
+import mapLibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
+
+setWorkerUrl(mapLibreWorkerUrl);
 import { createRoot } from 'react-dom/client';
 import 'glisse/styles.css';
 import App from './App';

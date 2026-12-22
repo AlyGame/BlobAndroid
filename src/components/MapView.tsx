@@ -1,12 +1,14 @@
-import React, { Suspense, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Navigation, X } from 'lucide-react';
 import { Glass, SegmentedControl } from 'glisse';
 import { copy, GREEN } from '../copy';
 import type { Language, MapFilter, Report, ThemeColors } from '../types';
-import { isIOSDevice } from '../utils/platform';
+import { isIOSDevice, isNativeCapacitor } from '../utils/platform';
+import { getMapScore } from '../utils/mapScore';
 import { AppleMapView, type AppleMapHandle } from './AppleMapView';
 import { LeafFilledIcon } from './BlobIcons';
 import { OfflineFallbackMap } from './OfflineFallbackMap';
+import { getDevicePosition } from '../services/nativeLocation';
 
 const StandardMapCanvas = React.lazy(() =>
   import('./StandardMapCanvas').catch(() => ({
@@ -68,19 +70,61 @@ export function MapView({
   onAlert,
 }: Props) {
   const isIOS = useMemo(() => isIOSDevice(), []);
+  const isNativeIOS = useMemo(() => isIOSDevice() && isNativeCapacitor(), []);
   const mapHandleRef = useRef<AppleMapHandle | null>(null);
   const [selectedReport, setSelectedReport] = useState<Report | null>(null);
   const [locating, setLocating] = useState(false);
 
+  useEffect(() => {
+    if (!isNativeIOS) return;
+    const root = document.querySelector('.blob-mobile-map');
+    root?.classList.add('blob-ios-native-map');
+    return () => root?.classList.remove('blob-ios-native-map');
+  }, [isNativeIOS]);
+
   const visibleReports = useMemo(() => {
-    const list =
+    const raw =
       mapFilter === 'all'
         ? [...reports, ...communityReports]
         : mapFilter === 'mine'
           ? reports
           : communityReports;
-    return list.filter((r) => r.status !== 'archived');
+    const seen = new Set<string>();
+    return raw.filter((r) => {
+      if (r.status === 'archived') return false;
+      if (!Number.isFinite(r.lat) || !Number.isFinite(r.lng)) return false;
+      if (seen.has(r.id)) return false;
+      seen.add(r.id);
+      return true;
+    });
   }, [mapFilter, reports, communityReports]);
+
+  useEffect(() => {
+    if (!isNativeIOS) return;
+    window.dispatchEvent(new CustomEvent('blob-map-reports', {
+      detail: visibleReports.map(({ id, lat, lng, score, title, place, status, ownerUsername, isCommunity }) => ({
+        id,
+        lat,
+        lng,
+        score,
+        title,
+        place,
+        status,
+        ownerUsername,
+        isCommunity,
+      })),
+    }));
+  }, [isNativeIOS, visibleReports]);
+
+  useEffect(() => {
+    if (!isNativeIOS) return;
+    const handleNativeFilter = (event: Event) => {
+      const filter = (event as CustomEvent<MapFilter>).detail;
+      if (filter === 'all' || filter === 'mine' || filter === 'community') setMapFilter(filter);
+    };
+    window.addEventListener('blob-map-filter', handleNativeFilter);
+    return () => window.removeEventListener('blob-map-filter', handleNativeFilter);
+  }, [isNativeIOS, setMapFilter]);
 
   const allReports = useMemo(
     () => [...reports, ...communityReports],
@@ -88,25 +132,22 @@ export function MapView({
   );
 
   const handleLocateMe = () => {
-    if (!navigator.geolocation) {
-      onAlert(
-        'Blob',
-        language === 'ro'
-          ? 'Nu am putut obține locația.'
-          : 'Could not get your location.'
-      );
+    if (isNativeIOS) {
+      setLocating(true);
+      window.dispatchEvent(new CustomEvent('blob-map-focus', { detail: { user: true } }));
+      window.setTimeout(() => setLocating(false), 600);
       return;
     }
 
     setLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
+    void getDevicePosition(6000)
+      .then((position) => {
         setLocating(false);
-        const { latitude, longitude } = position.coords;
+        const { latitude, longitude } = position;
         mapHandleRef.current?.setUserLocation(latitude, longitude);
         mapHandleRef.current?.flyToLocation(latitude, longitude, 14.8);
-      },
-      () => {
+      })
+      .catch(() => {
         setLocating(false);
         onAlert(
           'Blob',
@@ -114,9 +155,7 @@ export function MapView({
             ? 'Activează permisiunea de localizare pentru a centra harta.'
             : 'Enable location permission to center the map.'
         );
-      },
-      { enableHighAccuracy: false, timeout: 6000 }
-    );
+      });
   };
 
   const t = copy[language];
@@ -135,8 +174,61 @@ export function MapView({
     />
   );
 
+  useEffect(() => {
+    if (!isNativeIOS || !focusReportId) return;
+    const found = allReports.find((r) => r.id === focusReportId);
+    if (found && Number.isFinite(found.lat) && Number.isFinite(found.lng)) {
+      setSelectedReport(found);
+      window.dispatchEvent(new CustomEvent('blob-map-focus', {
+        detail: { lat: found.lat, lng: found.lng },
+      }));
+    }
+  }, [isNativeIOS, focusReportId, allReports]);
+
+  useEffect(() => {
+    if (!isNativeIOS) return;
+    const onSelect = (event: Event) => {
+      const reportId = (event as CustomEvent<string>).detail;
+      const found = visibleReports.find((r) => r.id === reportId) || allReports.find((r) => r.id === reportId);
+      if (found) setSelectedReport(found);
+    };
+    window.addEventListener('blob-map-select-report', onSelect);
+    return () => window.removeEventListener('blob-map-select-report', onSelect);
+  }, [isNativeIOS, visibleReports, allReports]);
+
+  useEffect(() => {
+    if (!isNativeIOS) return;
+    const postHitZones = () => {
+      const bridge = (window as unknown as {
+        webkit?: { messageHandlers?: { blobMapHitZones?: { postMessage: (v: unknown) => void } } };
+      }).webkit;
+      if (!bridge?.messageHandlers?.blobMapHitZones) return;
+      const nodes = document.querySelectorAll('.blob-mobile-map .pointer-events-auto');
+      const rects = Array.from(nodes)
+        .map((el) => {
+          const r = el.getBoundingClientRect();
+          return { x: r.left, y: r.top, w: r.width, h: r.height };
+        })
+        .filter((r) => r.w > 0 && r.h > 0);
+      bridge.messageHandlers.blobMapHitZones.postMessage(rects);
+    };
+    const raf = requestAnimationFrame(postHitZones);
+    window.addEventListener('resize', postHitZones);
+    const observer = new MutationObserver(() => requestAnimationFrame(postHitZones));
+    const root = document.querySelector('.blob-mobile-map');
+    if (root) {
+      observer.observe(root, { childList: true, subtree: true, attributes: true });
+    }
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('resize', postHitZones);
+      observer.disconnect();
+    };
+  }, [isNativeIOS, selectedReport, mapFilter, language]);
+
   return (
-    <div className="blob-mobile-map relative h-full w-full overflow-hidden">
+    <div className={`blob-mobile-map relative isolate z-0 h-full w-full overflow-hidden${isNativeIOS ? ' blob-ios-native-map pointer-events-none bg-transparent' : ''}`}>
+      {isNativeIOS ? null : (
       <MapErrorBoundary fallback={staticSafetyFallback}>
         {isIOS ? (
           <AppleMapView
@@ -174,10 +266,11 @@ export function MapView({
           </Suspense>
         )}
       </MapErrorBoundary>
+      )}
 
       {/* Top-Left Glisse Liquid Glass SegmentedControl (All · Yours · Community) */}
       <div
-        className="absolute left-[14px] z-[1000] max-w-[calc(100%-28px)]"
+        className="pointer-events-auto absolute left-[14px] z-[1000] max-w-[calc(100%-28px)]"
         style={{ top: 'calc(14px + env(safe-area-inset-top, 0px))' }}
       >
         <SegmentedControl
@@ -246,17 +339,13 @@ export function MapView({
               className="flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-[14px]"
               style={{
                 backgroundColor:
-                  selectedReport.status === 'cleaned' || selectedReport.score <= 4
-                    ? 'rgba(40, 205, 65, 0.14)'
-                    : 'rgba(255, 159, 10, 0.14)',
+                  getMapScore(selectedReport.score, selectedReport.status).fill,
               }}
             >
               <LeafFilledIcon
                 size={24}
                 color={
-                  selectedReport.status === 'cleaned' || selectedReport.score <= 4
-                    ? GREEN
-                    : '#FF9F0A'
+                  getMapScore(selectedReport.score, selectedReport.status).color
                 }
               />
             </div>
@@ -275,17 +364,21 @@ export function MapView({
               {selectedReport.status === 'cleaned' ? ` · ${t.cleanedStatus}` : ''}
             </div>
             <div className="mt-[2px] text-[12px] font-semibold" style={{ color: GREEN }}>
-              Eco impact: {(10.5 - selectedReport.score * 0.65).toFixed(1)} / 10
+              Eco impact: {Math.round(Math.max(1.0, Math.min(10.0, 10.5 - selectedReport.score * 0.65)) * 10)} / 100
             </div>
           </div>
 
           <button
             type="button"
-            onClick={() => setSelectedReport(null)}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              setSelectedReport(null);
+            }}
             aria-label={t.close}
-            className="flex h-[36px] w-[36px] shrink-0 items-center justify-center rounded-full bg-black/[0.06] dark:bg-white/[0.1]"
+            className="pointer-events-auto relative z-20 flex h-[44px] w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-full bg-black/[0.08] active:scale-95 dark:bg-white/[0.14]"
           >
-            <X size={16} style={{ color: colors.secondary }} />
+            <X size={18} style={{ color: colors.secondary }} />
           </button>
         </Glass>
       )}

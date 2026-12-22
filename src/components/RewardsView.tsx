@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Bike, CheckCircle2, Coffee, Leaf, ShoppingBag, Ticket } from 'lucide-react';
+import { Award, Bike, CheckCircle2, Coffee, Flame, Leaf, ShoppingBag, Sparkles, Ticket } from 'lucide-react';
 import { Button, SegmentedControl, Sheet } from 'glisse';
 import { copy, GREEN } from '../copy';
 import type {
@@ -10,6 +10,7 @@ import type {
   ThemeColors,
 } from '../types';
 import { StarCircleIcon } from './BlobIcons';
+import { useModalOverlay } from '../utils/modalOverlay';
 
 type Props = {
   language: Language;
@@ -52,6 +53,8 @@ export function RewardsView({
   const [selectedReward, setSelectedReward] = useState<Reward | null>(null);
   const [redeemState, setRedeemState] = useState<'confirm' | 'loading' | 'success'>('confirm');
   const [createdVoucher, setCreatedVoucher] = useState<RewardRedemption | null>(null);
+
+  useModalOverlay(Boolean(selectedReward));
 
   const activeRewards = useMemo(
     () =>
@@ -133,6 +136,96 @@ export function RewardsView({
           <span className="tabular-nums">
             {spentPoints} {t.spentLabel}
           </span>
+        </div>
+      </div>
+
+      {/* Apple-style Eco Badges */}
+      <div>
+        <h2
+          className="mb-[10px] text-[18px] font-bold tracking-[-0.3px]"
+          style={{ color: colors.text }}
+        >
+          {language === 'ro' ? 'Badge-uri eco' : 'Eco Badges'}
+        </h2>
+        <div className="grid grid-cols-4 gap-[10px]">
+          {[
+            {
+              id: 'first',
+              label: language === 'ro' ? 'Primul pas' : 'First Scan',
+              target: 10,
+              unlocked: earnedPoints >= 10,
+              gradient: 'linear-gradient(145deg, #34D399 0%, #059669 100%)',
+              glow: 'rgba(52, 211, 153, 0.35)',
+              icon: <Leaf size={22} color="#FFFFFF" strokeWidth={2.2} />,
+            },
+            {
+              id: 'scout',
+              label: language === 'ro' ? 'Eco Scout' : 'Eco Scout',
+              target: 50,
+              unlocked: earnedPoints >= 50,
+              gradient: 'linear-gradient(145deg, #38BDF8 0%, #0284C7 100%)',
+              glow: 'rgba(56, 189, 248, 0.35)',
+              icon: <Sparkles size={22} color="#FFFFFF" strokeWidth={2.2} />,
+            },
+            {
+              id: 'streak',
+              label: language === 'ro' ? 'Guardian' : 'Guardian',
+              target: 150,
+              unlocked: earnedPoints >= 150,
+              gradient: 'linear-gradient(145deg, #FBBF24 0%, #D97706 100%)',
+              glow: 'rgba(251, 191, 36, 0.38)',
+              icon: <Flame size={22} color="#FFFFFF" strokeWidth={2.2} />,
+            },
+            {
+              id: 'champ',
+              label: language === 'ro' ? 'Campion' : 'Champion',
+              target: 300,
+              unlocked: earnedPoints >= 300 || redemptions.length >= 1,
+              gradient: 'linear-gradient(145deg, #A78BFA 0%, #7C3AED 100%)',
+              glow: 'rgba(167, 139, 250, 0.38)',
+              icon: <Award size={22} color="#FFFFFF" strokeWidth={2.2} />,
+            },
+          ].map((badge) => (
+            <div
+              key={badge.id}
+              className="flex flex-col items-center rounded-[18px] border px-[6px] py-[12px] text-center"
+              style={{
+                backgroundColor: colors.surface,
+                borderColor: badge.unlocked ? 'rgba(255,255,255,0.16)' : colors.border,
+                opacity: badge.unlocked ? 1 : 0.45,
+              }}
+            >
+              <div
+                className="flex h-[52px] w-[52px] items-center justify-center rounded-full border-[2px] border-white/30"
+                style={{
+                  background: badge.unlocked
+                    ? badge.gradient
+                    : isDark
+                      ? '#2C2C2E'
+                      : '#D1D1D6',
+                  boxShadow: badge.unlocked ? `0 6px 18px ${badge.glow}` : 'none',
+                }}
+              >
+                {badge.icon}
+              </div>
+              <span
+                className="mt-[8px] line-clamp-1 text-[11px] font-semibold"
+                style={{ color: colors.text }}
+              >
+                {badge.label}
+              </span>
+              <span
+                className="tabular-nums mt-[1px] text-[10px]"
+                style={{ color: colors.secondary }}
+              >
+                {badge.unlocked
+                  ? language === 'ro'
+                    ? 'Obținut'
+                    : 'Earned'
+                  : `${badge.target} pts`}
+              </span>
+            </div>
+          ))}
         </div>
       </div>
 
@@ -317,7 +410,7 @@ export function RewardsView({
           const remainingAfter = Math.max(0, availablePoints - selectedReward.pointsCost);
 
           return (
-            <div className="flex flex-col gap-[14px] pb-[8px]">
+            <div className="flex flex-col gap-[14px] pb-[calc(16px+env(safe-area-inset-bottom,0px))]">
               <div
                 className="flex items-center gap-[12px] rounded-[20px] p-[14px] shadow-[0_2px_10px_rgba(0,0,0,0.045)]"
                 style={{

@@ -12,6 +12,8 @@ export type Report = {
   lng: number;
   category?: WasteCategory;
   photoDataUrl?: string;
+  /** Exact points awarded for this report under the active scoring rules. */
+  pointsEarned?: number;
   ownerUsername?: string;
   isCommunity?: boolean;
   status?: ReportStatus;
@@ -21,7 +23,7 @@ export type Report = {
 };
 
 export type Tab = 'scan' | 'map' | 'rewards' | 'profile';
-export type Language = 'ro' | 'en';
+export type Language = 'ro' | 'en' | 'fr';
 export type Appearance = 'automatic' | 'light' | 'dark';
 export type MapFilter = 'all' | 'mine' | 'community';
 

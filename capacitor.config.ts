@@ -1,7 +1,7 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId: 'eco.blob.app',
+  appId: 'com.sebastian.blob',
   appName: 'Blob',
   webDir: 'dist',
   server: {
