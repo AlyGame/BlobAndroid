@@ -1,4 +1,16 @@
 import { getRuntimeConfig } from '../config/runtimeConfig';
+import {
+  checkUsernameViaServer,
+  claimUsernameViaServer,
+  isBackendApiAvailable,
+} from './authApi';
+import {
+  isBannedUsername as isBannedUsernameStrict,
+  RESERVED_USERNAMES,
+  sanitizePublicUsername,
+  validateUsernameFormat,
+  type UsernameValidationReason,
+} from './usernameValidation';
 import type {
   Appearance,
   CloudKitConfig,
@@ -127,16 +139,33 @@ export function signOutBlobStorage(): void {
 }
 
 export async function hashPassword(password: string): Promise<string> {
-  try {
-    const encoder = new TextEncoder();
-    const data = encoder.encode(`blob-salt:${password}`);
-    const digest = await window.crypto.subtle.digest('SHA-256', data);
-    return Array.from(new Uint8Array(digest))
+  if (!window.crypto?.subtle || !window.crypto?.getRandomValues) {
+    throw new Error('Secure Web Crypto API is unavailable in this environment.');
+  }
+  const encoder = new TextEncoder();
+  const salt = window.crypto.getRandomValues(new Uint8Array(16));
+  const keyMaterial = await window.crypto.subtle.importKey(
+    'raw',
+    encoder.encode(password),
+    { name: 'PBKDF2' },
+    false,
+    ['deriveBits']
+  );
+  const derived = await window.crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt,
+      iterations: 210_000,
+      hash: 'SHA-256',
+    },
+    keyMaterial,
+    256
+  );
+  const toHex = (bytes: Uint8Array) =>
+    Array.from(bytes)
       .map((b) => b.toString(16).padStart(2, '0'))
       .join('');
-  } catch {
-    return btoa(unescape(encodeURIComponent(password)));
-  }
+  return `pbkdf2-sha256$210000$${toHex(salt)}$${toHex(new Uint8Array(derived))}`;
 }
 
 export function loadCloudKitConfig(): CloudKitConfig {
@@ -437,17 +466,15 @@ export function saveRedemptionsToStorage(redemptions: RewardRedemption[]): void 
 }
 
 export function loadPortalSession(): PortalSession | null {
-  try {
-    const raw = readStorage(STORAGE_KEYS.portalSession);
-    if (raw) return JSON.parse(raw) as PortalSession;
-  } catch {
-    // ignore
-  }
+  // Never trust unsigned portal roles stored in localStorage.
+  // Clean up any legacy persisted session key.
+  clearPortalSession();
   return null;
 }
 
-export function savePortalSession(session: PortalSession): void {
-  writeStorage(STORAGE_KEYS.portalSession, JSON.stringify(session));
+export function savePortalSession(_session: PortalSession): void {
+  // Portal sessions are held strictly in memory and verified by the server.
+  clearPortalSession();
 }
 
 export function clearPortalSession(): void {
@@ -459,34 +486,17 @@ export function clearPortalSession(): void {
 }
 
 export async function verifyPartnerCredentials(
-  email: string,
-  password: string,
-  partners: PartnerAccount[]
+  _email: string,
+  _password: string,
+  _partners: PartnerAccount[]
 ): Promise<PartnerAccount | null> {
-  const cleanEmail = email.trim().toLowerCase();
-  const match = partners.find((p) => p.email.toLowerCase() === cleanEmail);
-  if (!match) return null;
-
-  const candidateHash = await hashPassword(password);
-  if (match.passwordHash) {
-    return match.passwordHash === candidateHash ? match : null;
-  }
-  // Seeded demo partner fallback password
-  if (password === 'partner123') {
-    return match;
-  }
+  // Client-side credential verification is disabled; use loginPartner() in authApi.ts.
   return null;
 }
 
-export async function verifyAdminCredentials(email: string, password: string): Promise<boolean> {
-  const cleanEmail = email.trim().toLowerCase();
-  const validAdminEmails = [DEMO_ADMIN_EMAIL, 'admin@blob.eco'];
-  if (!validAdminEmails.includes(cleanEmail)) return false;
-
-  const expectedHash = await hashPassword('admin123');
-  const altExpectedHash = await hashPassword('blob-admin-2026');
-  const candidateHash = await hashPassword(password);
-  return candidateHash === expectedHash || candidateHash === altExpectedHash;
+export async function verifyAdminCredentials(_email: string, _password: string): Promise<boolean> {
+  // Client-side admin verification is disabled; use loginAdmin() in authApi.ts.
+  return false;
 }
 
 // --- Apple CloudKit JS Integration ---
@@ -671,91 +681,24 @@ export async function deleteReportFromCloudKit(
   }
 }
 
-const RESERVED_USERNAMES = new Set([
-  'eu',
-  'admin',
-  'blob',
-  'system',
-  'support',
-  'official',
-  'moderator',
-]);
-
-// Substring patterns blocked even with separators/leetspeak (e.g. adolf_hitler, h1tler, etc.)
-const BANNED_USERNAME_SUBSTRINGS = [
-  'hitler',
-  'adolf',
-  'nazi',
-  'nazism',
-  'swastika',
-  'svastica',
-  'heil',
-  'gestapo',
-  'holocaust',
-  'auschwitz',
-  'stalin',
-  'mussolini',
-  'himmler',
-  'goebbels',
-  'goring',
-  'kkk',
-  'nigger',
-  'nigga',
-  'faggot',
-  'retard',
-  'pula',
-  'muie',
-  'pizda',
-  'curva',
-  'fut',
-  'coae',
-  'laba',
-  'fuck',
-  'shit',
-  'bitch',
-  'asshole',
-  'cunt',
-  'dick',
-  'pussy',
-  'terrorist',
-  'isis',
-];
-
-function normalizeForModeration(raw: string): string {
-  return raw
-    .toLowerCase()
-    .replace(/0/g, 'o')
-    .replace(/1/g, 'i')
-    .replace(/3/g, 'e')
-    .replace(/4/g, 'a')
-    .replace(/5/g, 's')
-    .replace(/7/g, 't')
-    .replace(/[^a-z]/g, '');
-}
-
-export function isBannedUsername(raw: string): boolean {
-  const normalized = normalizeForModeration(raw);
-  if (!normalized) return false;
-  return BANNED_USERNAME_SUBSTRINGS.some((term) => normalized.includes(term));
-}
+export { RESERVED_USERNAMES, sanitizePublicUsername, validateUsernameFormat };
+export const isBannedUsername = isBannedUsernameStrict;
 
 const DEVICE_UUID_KEY = 'blob:device_uuid';
+const USERNAME_OWNER_TOKEN_KEY = 'blob:username_owner_token';
 const REGISTERED_USERNAMES_KEY = 'blob:registered_usernames';
 
 export type UsernameStatus =
   | { status: 'available' }
-  | { status: 'invalid' }
+  | { status: 'invalid'; reason?: UsernameValidationReason }
   | { status: 'reserved' }
   | { status: 'takenByOther' }
-  | { status: 'ownedByCurrent'; displayName: string };
+  | { status: 'ownedByCurrent'; displayName: string }
+  | { status: 'error' };
 
-/** Mirrors BlobIOS `String.sanitizedUsername`: lowercase, no leading @, alphanumeric + _ + . */
+/** Returns the username only if it passes strict ASCII validation; never silently strips invalid input. */
 export function sanitizeUsername(raw: string): string {
-  return raw
-    .trim()
-    .toLowerCase()
-    .replace(/^@+/, '')
-    .replace(/[^a-z0-9_.]/g, '');
+  return raw;
 }
 
 export function getOrCreateDeviceUUID(): string {
@@ -764,7 +707,9 @@ export function getOrCreateDeviceUUID(): string {
   const generated =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID()
-      : `dev_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+      : Array.from(crypto.getRandomValues(new Uint8Array(16)))
+          .map((b) => b.toString(16).padStart(2, '0'))
+          .join('');
   try {
     window.localStorage.setItem(DEVICE_UUID_KEY, generated);
   } catch {
@@ -773,40 +718,75 @@ export function getOrCreateDeviceUUID(): string {
   return generated;
 }
 
+function readUsernameOwnerToken(): string | null {
+  return readStorage(USERNAME_OWNER_TOKEN_KEY);
+}
+
+function saveUsernameOwnerToken(token: string): void {
+  writeStorage(USERNAME_OWNER_TOKEN_KEY, token);
+}
+
 async function signDevicePayload(payload: string): Promise<string> {
-  try {
-    if (typeof crypto !== 'undefined' && crypto.subtle) {
-      const data = new TextEncoder().encode(payload);
-      const digest = await crypto.subtle.digest('SHA-256', data);
-      return Array.from(new Uint8Array(digest))
-        .map((b) => b.toString(16).padStart(2, '0'))
-        .join('');
-    }
-  } catch {
-    // fallback below
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const data = new TextEncoder().encode(payload);
+    const digest = await crypto.subtle.digest('SHA-256', data);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
   }
   return '';
 }
 
 /**
- * Mirrors BlobIOS `CloudKitService.checkUsernameStatus`.
- * Validates format, reserved names, and checks CloudKit `UserIdentity` record `user_<clean>`.
+ * Validates username strictly (no silent stripping, rejects all whitespace/Unicode).
+ * - On Web (or when `apiBaseUrl` is set): checks atomic server-side registry.
+ * - On standalone Android/iOS (no server): runs independently against local storage and/or direct CloudKit.
+ * Fails closed (`{ status: 'error' }`) on real CloudKit or server errors.
  */
 export async function checkUsernameStatus(
   config: CloudKitConfig,
   username: string
 ): Promise<UsernameStatus> {
-  const clean = sanitizeUsername(username);
-  if (!clean || username.includes(' ') || clean.length < 3 || clean.length > 20) {
-    return { status: 'invalid' };
-  }
-  if (RESERVED_USERNAMES.has(clean) || isBannedUsername(username) || isBannedUsername(clean)) {
-    return { status: 'reserved' };
-  }
-  if (!config.enabled) {
-    return { status: 'available' };
+  const validation = validateUsernameFormat(username);
+  if (!validation.valid) {
+    return validation.status === 'reserved'
+      ? { status: 'reserved' }
+      : { status: 'invalid', reason: validation.reason };
   }
 
+  const clean = validation.username;
+  const ownerToken = readUsernameOwnerToken();
+
+  // 1. Atomic server-side check only when a backend server is available (Web / explicit apiBaseUrl).
+  // Native Android and iOS run independently without requiring a server.
+  if (isBackendApiAvailable()) {
+    try {
+      const serverRes = await checkUsernameViaServer(clean, ownerToken);
+      if (
+        serverRes.status === 'takenByOther' ||
+        serverRes.status === 'reserved' ||
+        serverRes.status === 'invalid'
+      ) {
+        return serverRes.status === 'invalid'
+          ? { status: 'invalid' }
+          : { status: serverRes.status };
+      }
+      if (serverRes.status === 'ownedByCurrent') {
+        return serverRes;
+      }
+    } catch {
+      if (!config.enabled) {
+        return { status: 'error' };
+      }
+    }
+  }
+
+  // 2. CloudKit is strictly required: if disconnected/unconfigured, refuse to operate.
+  if (!config.enabled) {
+    return { status: 'error' };
+  }
+
+  // 3. Direct Apple CloudKit public DB verification (fail closed on errors)
   try {
     const container = await getCloudKitContainer(config);
     const recordName = `user_${clean}`;
@@ -827,17 +807,9 @@ export async function checkUsernameStatus(
       return { status: 'ownedByCurrent', displayName };
     }
 
-    if (!ownerDeviceUUID) {
-      const localUser = sanitizeUsername(readStorage(STORAGE_KEYS.username) || '');
-      if (localUser === clean) {
-        return { status: 'ownedByCurrent', displayName };
-      }
-      return { status: 'takenByOther' };
-    }
-
     return { status: 'takenByOther' };
   } catch {
-    return { status: 'available' };
+    return { status: 'error' };
   }
 }
 
@@ -850,20 +822,38 @@ export async function isUsernameAvailable(
 }
 
 /**
- * Mirrors BlobIOS `CloudKitService.registerUserIdentity`.
- * Persists locally and writes a signed `UserIdentity` record (`user_<clean>`) to CloudKit.
+ * Validates strictly and registers the user identity:
+ * - On Web (or when `apiBaseUrl` is set): claims atomically via server registry.
+ * - On standalone Android/iOS (no server): persists locally and writes directly to CloudKit (if enabled).
  */
 export async function registerUserIdentity(
   config: CloudKitConfig,
   profile: UserProfile,
   referredBy?: string
 ): Promise<void> {
-  const clean = sanitizeUsername(profile.username);
-  if (!clean) return;
-
+  const validation = validateUsernameFormat(profile.username);
+  if (!validation.valid) {
+    throw new Error('Username does not meet format requirements.');
+  }
+  const clean = validation.username;
   const displayName = (profile.firstName || clean).trim();
+  const refValidation = referredBy ? validateUsernameFormat(referredBy) : null;
 
-  // 1. Track registered usernames locally
+  // 1. Atomic server-side claim only when backend server is available
+  if (isBackendApiAvailable()) {
+    const existingToken = readUsernameOwnerToken();
+    const claimed = await claimUsernameViaServer({
+      username: clean,
+      displayName,
+      ownerToken: existingToken,
+      referredBy: refValidation && refValidation.valid ? refValidation.username : undefined,
+    });
+    if (claimed.ownerToken) {
+      saveUsernameOwnerToken(claimed.ownerToken);
+    }
+  }
+
+  // 2. Track registered usernames locally (standalone Android/iOS cache)
   try {
     const rawList = readStorage(REGISTERED_USERNAMES_KEY);
     const list: string[] = rawList ? JSON.parse(rawList) : [];
@@ -875,7 +865,9 @@ export async function registerUserIdentity(
     // ignore storage errors
   }
 
-  if (!config.enabled) return;
+  if (!config.enabled) {
+    throw new Error('CloudKit is disconnected. Connect to Apple CloudKit to continue.');
+  }
 
   const deviceUUID = getOrCreateDeviceUUID();
   const signPayload = `${clean}:${deviceUUID}`;
@@ -885,20 +877,16 @@ export async function registerUserIdentity(
 
   const container = await getCloudKitContainer(config);
 
-  // Prevent overwriting an identity owned by another device
-  try {
-    const res = await container.publicCloudDatabase.performQuery({
-      recordType: 'UserIdentity',
-    });
-    const existing = (res.records || []).find((r) => r.recordName === recordName);
-    if (existing) {
-      const existingOwner = String(existing.fields?.deviceUUID?.value || '');
-      if (existingOwner && existingOwner !== deviceUUID) {
-        return;
-      }
+  // Fail closed if existing ownership cannot be verified
+  const res = await container.publicCloudDatabase.performQuery({
+    recordType: 'UserIdentity',
+  });
+  const existing = (res.records || []).find((r) => r.recordName === recordName);
+  if (existing) {
+    const existingOwner = String(existing.fields?.deviceUUID?.value || '');
+    if (existingOwner !== deviceUUID) {
+      throw new Error('Username is already owned by another device.');
     }
-  } catch {
-    // continue with save attempt if query fails
   }
 
   const fields: Record<string, { value: unknown }> = {
@@ -911,35 +899,38 @@ export async function registerUserIdentity(
     createdAt: { value: profile.createdAt || now },
   };
 
-  if (referredBy) {
-    const cleanRef = sanitizeUsername(referredBy);
-    if (cleanRef) {
-      fields.referredBy = { value: cleanRef };
-    }
+  if (refValidation && refValidation.valid) {
+    fields.referredBy = { value: refValidation.username };
   }
 
-  await container.publicCloudDatabase.saveRecords([
+  const saveRes = (await container.publicCloudDatabase.saveRecords([
     {
       recordType: 'UserIdentity',
       recordName,
       fields,
     },
-  ]);
+  ])) as {
+    hasErrors?: boolean;
+    records?: Array<{ serverErrorCode?: string; reason?: string }>;
+  };
+  const failed = saveRes.records?.find((record) => record.serverErrorCode);
+  if (saveRes.hasErrors || failed) {
+    throw new Error(failed?.reason || failed?.serverErrorCode || 'Failed to register username in CloudKit.');
+  }
 }
 
 /**
- * Mirrors BlobIOS `CloudKitService.recoverAccount`.
+ * Only recovers when ownership is explicitly confirmed by the server/CloudKit.
  */
 export async function recoverAccount(
   config: CloudKitConfig,
   username: string
 ): Promise<string | null> {
-  const clean = sanitizeUsername(username);
-  if (!clean) return null;
+  const validation = validateUsernameFormat(username);
+  if (!validation.valid) return null;
 
-  const res = await checkUsernameStatus(config, clean);
+  const res = await checkUsernameStatus(config, validation.username);
   if (res.status === 'ownedByCurrent') return res.displayName;
-  if (res.status === 'available') return clean;
   return null;
 }
 
@@ -951,8 +942,14 @@ export async function syncProfileToCloudKit(
 }
 
 function generateTransferCodeString(): string {
-  const digits = Math.floor(1000 + Math.random() * 9000);
-  return `BLB-${digits}`;
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = new Uint8Array(8);
+  window.crypto.getRandomValues(bytes);
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) {
+    out += alphabet[bytes[i] % alphabet.length];
+  }
+  return `BLB-${out}`;
 }
 
 export async function createAccountTransferCode(

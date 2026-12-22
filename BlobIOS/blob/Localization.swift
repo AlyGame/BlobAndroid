@@ -111,6 +111,9 @@ enum L10nKey {
     case skipShowcase
     case signedSecurityFooter
     case usernameProhibited
+    case usernameNoSpaces
+    case usernameInvalidChars
+    case cloudKitRequiredError
 }
 
 /// Obiect observabil care ține limba curentă și oferă traducerea pentru o cheie.
@@ -268,6 +271,15 @@ final class LocalizationManager: ObservableObject {
 
         case (.usernameProhibited, .romanian): return "Acest nume de utilizator nu este permis (referințe extremiste, totalitare sau comuniste). Alege alt nume."
         case (.usernameProhibited, .english): return "This username is not allowed (extremist, totalitarian, or communist references). Choose another name."
+
+        case (.usernameNoSpaces, .romanian): return "Numele de utilizator nu poate conține spații sau caractere invizibile."
+        case (.usernameNoSpaces, .english): return "Username cannot contain spaces or invisible characters."
+
+        case (.usernameInvalidChars, .romanian): return "Folosește 3–20 caractere: doar litere mici (a-z), cifre (0-9), _ și ., fără spații."
+        case (.usernameInvalidChars, .english): return "Use 3–20 characters: only lowercase letters (a-z), digits (0-9), _, and ., with no spaces."
+
+        case (.cloudKitRequiredError, .romanian): return "CloudKit este deconectat. Conectează-te la iCloud din Setări pentru a folosi aplicația."
+        case (.cloudKitRequiredError, .english): return "CloudKit is disconnected. Sign in to iCloud in Settings to use the app."
         }
     }
 }

@@ -81,7 +81,7 @@ export type PartnerAccount = {
   id: string;
   businessName: string;
   email: string;
-  passwordHash: string;
+  passwordHash?: string;
   category: PartnerCategory;
   city: string;
   status: PartnerStatus;
@@ -124,4 +124,5 @@ export type PortalSession = {
   email: string;
   name: string;
   partnerId?: string;
+  expiresAt?: number;
 };

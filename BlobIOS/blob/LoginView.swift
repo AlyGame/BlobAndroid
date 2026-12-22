@@ -183,46 +183,24 @@ struct LoginView: View {
                     )
             )
 
-            // Etichetă securitate dispozitiv & iCloud
+            // Etichetă verificare locală dispozitiv
             HStack(spacing: 8) {
-                Image(systemName: "shield.lefthalf.filled")
+                Image(systemName: "lock.shield.fill")
                     .font(.caption)
                     .foregroundStyle(Color(uiColor: .systemGreen))
-                Text(isEnglish ? "Device & iCloud Account Verified" : "Dispozitiv și cont iCloud verificate")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(Color(uiColor: .secondaryLabel))
+                Text(
+                    isEnglish
+                        ? "Device verification required to unlock"
+                        : "Verificarea dispozitivului este necesară pentru deblocare"
+                )
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(Color(uiColor: .secondaryLabel))
                 Spacer()
             }
             .padding(.horizontal, 4)
 
-            // Passkey / Biometrie Button
+            // Biometrie / Cod dispozitiv Button (obligatoriu — fără bypass Quick Sign In)
             passkeyButton
-
-            // Buton continuare rapidă cu identitatea semnată
-            Button(action: quickSignIn) {
-                HStack(spacing: 8) {
-                    if isAuthenticating {
-                        ProgressView()
-                            .tint(.white)
-                            .controlSize(.small)
-                    } else {
-                        Image(systemName: "arrow.right.circle.fill")
-                            .font(.headline.weight(.semibold))
-                        Text(isEnglish ? "Continue as @\(savedUsername)" : "Continuă ca @\(savedUsername)")
-                            .font(.headline.weight(.semibold))
-                    }
-                }
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity)
-                .frame(height: 52)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(Color(uiColor: .systemGreen))
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .shadow(
-                color: Color(uiColor: .systemGreen).opacity(colorScheme == .dark ? 0.35 : 0.18),
-                radius: 10, x: 0, y: 4
-            )
 
             // Error message
             if let errorMessage {
@@ -288,15 +266,25 @@ struct LoginView: View {
         .animation(.snappy, value: isPasskeyProcessing)
     }
 
-    // MARK: - Passkey Handler
+    // MARK: - Passkey / Local Biometric Handler
     private func handlePasskey() async {
+        guard !savedUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            errorMessage = isEnglish
+                ? "No local profile found. Please complete setup first."
+                : "Nu s-a găsit un profil local. Configurează contul mai întâi."
+            return
+        }
+
         isPasskeyProcessing = true
         errorMessage = nil
         defer { isPasskeyProcessing = false }
 
         do {
-            if passkeyManager.isRegistered {
-                try await passkeyManager.authenticate(presentationAnchor: presentationAnchor)
+            if passkeyManager.isRegistered && passkeyManager.isBound(to: savedUsername) {
+                try await passkeyManager.authenticate(
+                    expectedUsername: savedUsername,
+                    presentationAnchor: presentationAnchor
+                )
             } else {
                 try await passkeyManager.register(
                     username: savedUsername,
@@ -311,20 +299,6 @@ struct LoginView: View {
         } catch {
             withAnimation(Eco.Motion.standard) {
                 errorMessage = error.localizedDescription
-            }
-        }
-    }
-
-    // MARK: - Quick Sign In
-    private func quickSignIn() {
-        isAuthenticating = true
-        errorMessage = nil
-
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
-            isAuthenticating = false
-            withAnimation(Eco.Motion.standard) {
-                onSuccess()
             }
         }
     }

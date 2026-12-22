@@ -21,6 +21,7 @@ import { useModalOverlay } from '../utils/modalOverlay';
 import {
   checkUsernameStatus,
   loadCloudKitConfig,
+  validateUsernameFormat,
   type UsernameStatus,
 } from '../services/cloudkit';
 
@@ -80,15 +81,20 @@ export function Onboarding({
   const t = copy[language];
 
   const cleanName = name.trim();
-  const cleanUsername = username.trim();
+  const formatCheck = validateUsernameFormat(username);
 
   useEffect(() => {
-    if (!cleanUsername) {
+    if (!username) {
       setUsernameStatus('idle');
       return;
     }
-    if (cleanUsername.length < 3) {
-      setUsernameStatus({ status: 'invalid' });
+    const validation = validateUsernameFormat(username);
+    if (!validation.valid) {
+      setUsernameStatus(
+        validation.status === 'reserved'
+          ? { status: 'reserved' }
+          : { status: 'invalid', reason: validation.reason }
+      );
       return;
     }
 
@@ -96,12 +102,13 @@ export function Onboarding({
     setUsernameStatus('checking');
     const timer = window.setTimeout(() => {
       const cfg = loadCloudKitConfig();
-      checkUsernameStatus(cfg, cleanUsername)
+      checkUsernameStatus(cfg, username)
         .then((res) => {
           if (!cancelled) setUsernameStatus(res);
         })
         .catch(() => {
-          if (!cancelled) setUsernameStatus({ status: 'available' });
+          // Fail closed on availability check errors
+          if (!cancelled) setUsernameStatus({ status: 'error' });
         });
     }, 350);
 
@@ -109,19 +116,61 @@ export function Onboarding({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [cleanUsername]);
+  }, [username]);
 
-  const isUsernameTaken =
+  const isUsernameAvailable =
     usernameStatus !== 'idle' &&
     usernameStatus !== 'checking' &&
-    (usernameStatus.status === 'takenByOther' ||
-      usernameStatus.status === 'reserved' ||
-      usernameStatus.status === 'invalid');
+    (usernameStatus.status === 'available' || usernameStatus.status === 'ownedByCurrent');
   const isNameValid = cleanName.length >= 2;
-  const isUsernameValid = cleanUsername.length >= 3 && !isUsernameTaken;
+  const isUsernameValid = formatCheck.valid && isUsernameAvailable;
   const isPasswordValid = password.length >= 6;
   const isConfirmValid = confirmPassword.length >= 6 && confirmPassword === password;
   const isFormValid = isNameValid && isUsernameValid && isPasswordValid && isConfirmValid;
+
+  const usernameInlineError = (() => {
+    if (!username) return '';
+    if (!formatCheck.valid) {
+      if (formatCheck.reason === 'whitespace') {
+        return language === 'ro'
+          ? 'Numele de utilizator nu poate conține spații.'
+          : 'Username cannot contain spaces.';
+      }
+      if (formatCheck.reason === 'characters') {
+        return language === 'ro'
+          ? 'Folosește doar litere mici (a-z), cifre (0-9), underscore (_) și punct (.).'
+          : 'Use only lowercase letters (a-z), numbers (0-9), underscore (_), and dot (.).';
+      }
+      if (formatCheck.reason === 'prohibited') {
+        return language === 'ro'
+          ? 'Acest nume de utilizator nu este permis.'
+          : 'This username is not allowed.';
+      }
+      if (formatCheck.reason === 'reserved') {
+        return language === 'ro'
+          ? 'Acest nume de utilizator este rezervat.'
+          : 'This username is reserved.';
+      }
+      if (formatCheck.reason === 'length') {
+        return language === 'ro'
+          ? 'Numele de utilizator trebuie să aibă între 3 și 20 de caractere.'
+          : 'Username must be between 3 and 20 characters.';
+      }
+    }
+    if (usernameStatus !== 'idle' && usernameStatus !== 'checking') {
+      if (usernameStatus.status === 'error') {
+        return language === 'ro'
+          ? 'CloudKit este deconectat sau indisponibil. Conectează-te pentru a continua.'
+          : 'CloudKit is disconnected or unavailable. Connect to continue.';
+      }
+      if (usernameStatus.status === 'takenByOther') {
+        return language === 'ro'
+          ? 'Acest nume de utilizator este deja folosit.'
+          : 'This username is already taken.';
+      }
+    }
+    return '';
+  })();
 
   const mismatchError =
     confirmPassword.length > 0 && confirmPassword !== password ? t.passwordMismatch : '';
@@ -129,7 +178,8 @@ export function Onboarding({
     touchedSubmit && password.length > 0 && password.length < 6 ? t.passwordShort : '';
   const shortNameError =
     touchedSubmit && cleanName.length > 0 && cleanName.length < 2 ? t.nameShort : '';
-  const activeInlineError = mismatchError || shortPasswordError || shortNameError;
+  const activeInlineError =
+    usernameInlineError || mismatchError || shortPasswordError || shortNameError;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -247,14 +297,12 @@ export function Onboarding({
                 <input
                   type="text"
                   value={username}
-                  onChange={(e) =>
-                    setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_.]/g, ''))
-                  }
+                  onChange={(e) => setUsername(e.target.value)}
                   placeholder={t.usernamePlaceholder}
                   autoCapitalize="none"
                   autoCorrect="off"
                   autoComplete="username"
-                  maxLength={20}
+                  maxLength={24}
                   className="w-full bg-transparent py-[12px] text-[16px] text-white placeholder-[#636366] outline-none"
                 />
                 {usernameStatus === 'checking' && (
@@ -272,16 +320,26 @@ export function Onboarding({
                 {usernameStatus !== 'idle' &&
                   usernameStatus !== 'checking' &&
                   (usernameStatus.status === 'takenByOther' ||
-                    usernameStatus.status === 'reserved') && (
+                    usernameStatus.status === 'reserved' ||
+                    usernameStatus.status === 'invalid' ||
+                    usernameStatus.status === 'error') && (
                     <span className="flex shrink-0 items-center gap-1 text-[12px] font-medium text-[#FF453A]">
                       <XCircle size={15} />
                       {usernameStatus.status === 'reserved'
                         ? language === 'ro'
                           ? 'Rezervat'
                           : 'Reserved'
-                        : language === 'ro'
-                          ? 'Ocupat'
-                          : 'Taken'}
+                        : usernameStatus.status === 'invalid'
+                          ? language === 'ro'
+                            ? 'Invalid'
+                            : 'Invalid'
+                          : usernameStatus.status === 'error'
+                            ? language === 'ro'
+                              ? 'Eroare'
+                              : 'Error'
+                            : language === 'ro'
+                              ? 'Ocupat'
+                              : 'Taken'}
                     </span>
                   )}
               </div>

@@ -39,23 +39,42 @@ enum CloudKitError: LocalizedError {
     }
 }
 
-// MARK: - Username Sanitization (fără spații, caractere mici, caractere permise doar [a-z0-9_.])
+// MARK: - Strict Username Validation (identical across Web, Android, iOS: ^[a-z0-9_.]{3,20}$, no whitespace)
 
 public extension String {
-    /// Curăță și formatează username-ul: fără spații (înlocuite cu '_'), litere mici, permise doar [a-z0-9_.]
+    /// Detectează orice spațiu alb (spațiu ASCII, tab, newline, NBSP) sau caractere invizibile zero-width.
+    var containsDisallowedWhitespace: Bool {
+        if rangeOfCharacter(from: .whitespacesAndNewlines) != nil {
+            return true
+        }
+        for scalar in unicodeScalars {
+            let v = scalar.value
+            if v == 0x00A0 || (v >= 0x200B && v <= 0x200D) || v == 0xFEFF {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Verificare strictă ASCII: lungime 3–20, exclusiv [a-z0-9_.], fără spații, diacritice sau caractere Unicode.
+    var isValidUsernameFormat: Bool {
+        guard !containsDisallowedWhitespace else { return false }
+        guard count >= 3 && count <= 20 else { return false }
+        for scalar in unicodeScalars {
+            let v = scalar.value
+            let isLowerAlpha = (v >= 97 && v <= 122)
+            let isDigit = (v >= 48 && v <= 57)
+            let isAllowedPunct = (v == 95 || v == 46) // '_' or '.'
+            if !(isLowerAlpha || isDigit || isAllowedPunct) {
+                return false
+            }
+        }
+        return true
+    }
+
+    /// Păstrat doar pentru compatibilitate de afișare; validarea folosește `isValidUsernameFormat` fără rescriere silențioasă.
     var sanitizedUsername: String {
-        let folded = self
-            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-            .replacingOccurrences(of: " ", with: "_")
-        var cleaned = folded.filter { char in
-            (char >= "a" && char <= "z") || (char >= "0" && char <= "9") || char == "_" || char == "."
-        }
-        while cleaned.contains("__") {
-            cleaned = cleaned.replacingOccurrences(of: "__", with: "_")
-        }
-        return cleaned
+        self
     }
 
     /// Verifică dacă username-ul conține referințe extremiste, totalitare sau comuniste interzise.
@@ -78,6 +97,7 @@ public enum UsernameStatus: Equatable, Sendable {
     case invalid
     case reserved
     case prohibited
+    case error(String)
 }
 
 // MARK: - Hardware & Keychain Signed Device Identity
@@ -419,17 +439,20 @@ final class CloudKitService: ObservableObject {
 
     private static let prohibitedSubstrings: [String] = [
         "hitler", "adolf", "adolph", "stalin", "lenin", "ceausescu", "mussolini",
-        "goebbels", "himmler", "goering", "heydrich", "eichmann", "mengele",
+        "goebbels", "himmler", "goering", "goring", "heydrich", "eichmann", "mengele",
         "antonescu", "codreanu", "maozedong", "polpot", "cheguevara", "karlmarx",
         "kimjong", "pinochet", "gheorghiudej", "anapauker", "waffenss", "thirdreich",
-        "neonazi", "nazi", "fascist", "fascism", "comunist", "communist",
+        "neonazi", "nazi", "nazism", "fascist", "fascism", "comunist", "communist",
         "comunism", "communism", "bolsevic", "bolshevik", "bolshevism", "gulag",
-        "holocaust", "svastika", "swastika", "gestapo", "fuhrer", "fuehrer",
-        "siegheil", "heilhitler", "totenkopf", "ironguard", "antisemit", "pogrom",
-        "kuklux", "komsomol", "utecist", "marxist", "marxism", "leninist",
-        "leninism", "stalinist", "stalinism", "trotsky", "trotki", "brezhnev",
-        "brejnev", "khrushchev", "hrusciov", "gorbachev", "gorbaciov", "securist",
-        "nkvd", "stasi", "nomenklatura", "proletkult", "1488"
+        "holocaust", "auschwitz", "svastika", "svastica", "swastika", "gestapo",
+        "fuhrer", "fuehrer", "siegheil", "heilhitler", "totenkopf", "ironguard",
+        "antisemit", "pogrom", "kuklux", "komsomol", "utecist", "marxist", "marxism",
+        "leninist", "leninism", "stalinist", "stalinism", "trotsky", "trotki",
+        "brezhnev", "brejnev", "khrushchev", "hrusciov", "gorbachev", "gorbaciov",
+        "securist", "nkvd", "stasi", "nomenklatura", "proletkult", "1488", "kkk",
+        "nigger", "nigga", "faggot", "retard", "pula", "muie", "pizda", "curva",
+        "fut", "coae", "laba", "fuck", "shit", "bitch", "asshole", "cunt", "dick",
+        "pussy", "terrorist", "isis"
     ]
 
     private static let prohibitedTokens: Set<String> = [
@@ -440,7 +463,11 @@ final class CloudKitService: ObservableObject {
     ]
 
     nonisolated private static func normalizeModerationText(_ raw: String) -> String {
-        raw
+        let filteredScalars = raw.unicodeScalars.filter { scalar in
+            let v = scalar.value
+            return !((v >= 0x200B && v <= 0x200D) || v == 0xFEFF)
+        }
+        return String(String.UnicodeScalarView(filteredScalars))
             .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
@@ -487,6 +514,7 @@ final class CloudKitService: ObservableObject {
             .replacingOccurrences(of: "4", with: "a")
             .replacingOccurrences(of: "5", with: "s")
             .replacingOccurrences(of: "7", with: "t")
+            .replacingOccurrences(of: "8", with: "b")
 
         for term in prohibitedSubstrings {
             if compact.contains(term) || compactLeet.contains(term) {
@@ -550,57 +578,46 @@ final class CloudKitService: ObservableObject {
         return hardcodedExistingUsers.first { $0.username.sanitizedUsername == clean }
     }
 
-    /// Verifică statusul de proprietate al unui username în raport cu contul curent de iCloud.
+    /// Verifică mai întâi conținutul interzis, apoi spațiile/formatul strict ASCII și statusul de proprietate în CloudKit.
+    /// Fail-closed: returnează `.error` ori de câte ori CloudKit este deconectat sau nu poate confirma disponibilitatea.
     func checkUsernameStatus(_ username: String) async -> UsernameStatus {
-        let clean = username.sanitizedUsername
-        if Self.isProhibitedUsername(username) || Self.isProhibitedUsername(clean) {
+        if Self.isProhibitedUsername(username) {
             return .prohibited
         }
-        guard !clean.isEmpty, !username.contains(" "), clean.count >= 3, clean.count <= 20 else {
+        guard !username.containsDisallowedWhitespace, username.isValidUsernameFormat else {
             return .invalid
         }
 
         let reserved = ["eu", "admin", "blob", "system", "support", "official", "moderator"]
-        if reserved.contains(clean) { return .reserved }
+        if reserved.contains(username) { return .reserved }
 
-        let localUser = UserDefaults.standard.string(forKey: "username")?.sanitizedUsername
-        let isHardcodedTaken = Self.findHardcodedExistingUser(clean) != nil && localUser != clean
+        let localUser = UserDefaults.standard.string(forKey: "username")
+        let isHardcodedTaken = Self.findHardcodedExistingUser(username) != nil && localUser != username
 
         guard let publicDB, !isLocalOnly, iCloudStatus == .available else {
-            // Mod local-only sau fără conexiune CloudKit activă: protejează utilizatorii hardcodați
-            return isHardcodedTaken ? .takenByOtherICloud : .available
+            return .error("CloudKit este deconectat. Conectează-te la iCloud din Setări pentru a folosi aplicația.")
         }
 
         let currentICloudID = await fetchCurrentICloudUserRecordID()
-        let recordID = CKRecord.ID(recordName: "user_\(clean)")
+        let recordID = CKRecord.ID(recordName: "user_\(username)")
 
         do {
             let record = try await publicDB.record(for: recordID)
             let ownerID = record["ownerICloudID"] as? String
-            let displayName = record["displayName"] as? String ?? clean
+            let displayName = record["displayName"] as? String ?? username
 
             // 1. Verificăm dacă recordul aparține utilizatorului curent de iCloud
             if let currentICloudID, let ownerID, !ownerID.isEmpty, ownerID == currentICloudID {
                 return .ownedByCurrentICloud(displayName: displayName)
             }
 
-            // 2. Înregistrare veche fără ownerICloudID (creată înainte de această migrare):
-            if ownerID == nil || ownerID?.isEmpty == true {
-                let localUser = UserDefaults.standard.string(forKey: "username")?.sanitizedUsername
-                if localUser == clean {
-                    return .ownedByCurrentICloud(displayName: displayName)
-                }
-                return .takenByOtherICloud
-            }
-
-            // 3. Username deținut de alt cont iCloud: nu poate fi preluat de altcineva
+            // 2. Înregistrare existentă fără ownerICloudID nu mai poate fi revendicată automat din client
             return .takenByOtherICloud
         } catch let error as CKError where error.code == .unknownItem {
-            // Username disponibil doar dacă nu aparține unui utilizator existent hardcodat
             return isHardcodedTaken ? .takenByOtherICloud : .available
         } catch {
             print("⚠️ Nu s-a putut verifica unicitatea în CloudKit: \(error.localizedDescription)")
-            return isHardcodedTaken ? .takenByOtherICloud : .available
+            return .error(error.localizedDescription)
         }
     }
 
@@ -610,7 +627,7 @@ final class CloudKitService: ObservableObject {
         switch status {
         case .available, .ownedByCurrentICloud:
             return true
-        case .takenByOtherICloud, .invalid, .reserved, .prohibited:
+        case .takenByOtherICloud, .invalid, .reserved, .prohibited, .error:
             return false
         }
     }
@@ -621,10 +638,16 @@ final class CloudKitService: ObservableObject {
         displayName: String,
         referredBy: String? = nil
     ) async {
-        let clean = username.sanitizedUsername
-        guard !clean.isEmpty, !Self.isProhibitedUsername(username), !Self.isProhibitedUsername(clean) else { return }
+        guard let publicDB, !isLocalOnly, iCloudStatus == .available else {
+            print("🚫 Înregistrarea identității este blocată: CloudKit este deconectat.")
+            return
+        }
+        guard !Self.isProhibitedUsername(username),
+              !username.containsDisallowedWhitespace,
+              username.isValidUsernameFormat else { return }
+        let clean = username
 
-        // 1. Salvează local și în cache
+        // 1. Salvează local și în cache doar după confirmarea conexiunii CloudKit și validării stricte
         UserDefaults.standard.set(clean, forKey: "username")
         UserDefaults.standard.set(displayName, forKey: "firstName")
         var registered = UserDefaults.standard.stringArray(forKey: "blob_registered_usernames") ?? []
@@ -638,8 +661,6 @@ final class CloudKitService: ObservableObject {
         NSUbiquitousKeyValueStore.default.set(displayName, forKey: "blob_displayName")
         NSUbiquitousKeyValueStore.default.synchronize()
 
-        guard let publicDB, !isLocalOnly, iCloudStatus == .available else { return }
-
         // 3. Semnătură dispozitiv și ID iCloud
         let currentICloudID = await fetchCurrentICloudUserRecordID()
         let deviceUUID = DeviceIdentityManager.deviceUUID
@@ -650,19 +671,21 @@ final class CloudKitService: ObservableObject {
         // 4. Salvează în Private Database (UserProfile)
         try? await savePrivateProfile(username: clean, displayName: displayName)
 
-        // 5. Salvează în Public Database (UserIdentity)
+        // 5. Salvează în Public Database (UserIdentity) cu verificare strictă fail-closed
         let recordID = CKRecord.ID(recordName: "user_\(clean)")
         do {
-            var record: CKRecord
-            if let existing = try? await publicDB.record(for: recordID) {
-                if let ownerID = existing["ownerICloudID"] as? String, !ownerID.isEmpty {
-                    if let currentICloudID, ownerID != currentICloudID {
-                        print("🚫 Tentativă de rescriere a identității deținute de alt cont iCloud!")
-                        return
-                    }
+            let record: CKRecord
+            do {
+                let existing = try await publicDB.record(for: recordID)
+                guard let ownerID = existing["ownerICloudID"] as? String,
+                      !ownerID.isEmpty,
+                      let currentICloudID,
+                      ownerID == currentICloudID else {
+                    print("🚫 Tentativă de rescriere a identității deținute de alt cont iCloud!")
+                    return
                 }
                 record = existing
-            } else {
+            } catch let ckError as CKError where ckError.code == .unknownItem {
                 record = CKRecord(recordType: "UserIdentity", recordID: recordID)
                 record["createdAt"] = Date() as CKRecordValue
                 record["score"] = LocalStore.loadPoints() as CKRecordValue
@@ -681,14 +704,14 @@ final class CloudKitService: ObservableObject {
             record["deviceSignature"] = deviceSignature as CKRecordValue
             record["updatedAt"] = Date() as CKRecordValue
 
-            if let referredBy = referredBy?.sanitizedUsername, !referredBy.isEmpty {
+            if let referredBy, referredBy.isValidUsernameFormat {
                 record["referredBy"] = referredBy as CKRecordValue
             }
 
             _ = try await publicDB.save(record)
             print("☁️ Identitate @\(clean) semnată cu succes pe dispozitiv & iCloud.")
         } catch {
-            print("⚠️ Salvare UserIdentity CloudKit opțională: \(error.localizedDescription)")
+            print("⚠️ Salvare UserIdentity CloudKit oprită (fail-closed): \(error.localizedDescription)")
         }
     }
 
@@ -782,24 +805,13 @@ final class CloudKitService: ObservableObject {
         return nil
     }
 
-    /// Recuperează contul după reinstalare sau pe un dispozitiv nou (inclusiv utilizatorii existenți hardcodați).
+    /// Recuperează contul doar când proprietatea este confirmată pe contul curent de iCloud.
     func recoverAccount(username: String) async -> String? {
-        let clean = username.sanitizedUsername
-        guard !clean.isEmpty else { return nil }
-
-        if let hardcoded = Self.findHardcodedExistingUser(clean) {
-            if LocalStore.loadPoints() < hardcoded.points {
-                LocalStore.savePoints(hardcoded.points)
-            }
-            return hardcoded.displayName
-        }
-
-        let status = await checkUsernameStatus(clean)
+        guard username.isValidUsernameFormat else { return nil }
+        let status = await checkUsernameStatus(username)
         switch status {
         case .ownedByCurrentICloud(let displayName):
             return displayName
-        case .available:
-            return clean
         default:
             return nil
         }

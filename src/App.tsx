@@ -30,20 +30,17 @@ import {
   DEMO_PROFILE_DEFAULTS,
   fetchCommunityReportsFromCloudKit,
   fetchRewardsFromCloudKit,
-  hashPassword,
   loadCloudKitConfig,
   loadPartnersFromStorage,
   loadPersistedState,
   loadPortalSession,
   loadRedemptionsFromStorage,
-  loadRewardsFromStorage,
   saveAppearanceToStorage,
   saveCloudKitConfig,
   saveCommunityReportsToStorage,
   saveLanguageToStorage,
   saveNotificationsToStorage,
   savePartnersToStorage,
-  savePortalSession,
   saveProfileToStorage,
   saveRedemptionsToStorage,
   saveReportsToStorage,
@@ -55,7 +52,14 @@ import {
   syncReportToCloudKit,
   syncRewardToCloudKit,
   testCloudKitConnection,
+  validateUsernameFormat,
 } from './services/cloudkit';
+import {
+  deleteAdminPartner,
+  fetchAdminPartners,
+  logoutPortalSession,
+  updateAdminPartnerStatus,
+} from './services/authApi';
 import { Onboarding } from './components/Onboarding';
 import { ScanView } from './components/ScanView';
 import { MapView } from './components/MapView';
@@ -72,6 +76,7 @@ import {
 import { PortalAuthView } from './components/PortalAuthView';
 import { PartnerDashboard } from './components/PartnerDashboard';
 import { AdminDashboard } from './components/AdminDashboard';
+import { CloudKitRequiredView } from './components/CloudKitRequiredView';
 import { getAppPlatform, isAndroidDevice, isIOSDevice, isNativeCapacitor } from './utils/platform';
 import { hasActiveModalOverlay } from './utils/modalOverlay';
 import { getDevicePosition } from './services/nativeLocation';
@@ -141,8 +146,9 @@ export default function App() {
     loadCloudKitConfig()
   );
   const [syncState, setSyncState] = useState<CloudSyncState>(() =>
-    loadCloudKitConfig().enabled ? 'synced' : 'local'
+    loadCloudKitConfig().enabled ? 'connecting' : 'local'
   );
+  const [cloudKitRetryTick, setCloudKitRetryTick] = useState(0);
 
   // Rewards, Partners & Desktop Portal state
   const [partners, setPartners] = useState<PartnerAccount[]>(() => loadPartnersFromStorage());
@@ -232,10 +238,13 @@ export default function App() {
     root.classList.add('dark');
   }, [language]);
 
-  // Sync community reports & partner rewards from Apple CloudKit JS when configured
-  // (runs on startup and refreshes map pins whenever the Map tab is opened on Android/iOS)
+  // Sync community reports & partner rewards from Apple CloudKit JS when configured.
+  // The user app remains blocked whenever CloudKit is disabled or unreachable.
   useEffect(() => {
-    if (!cloudKitConfig.enabled) return;
+    if (!cloudKitConfig.enabled) {
+      setSyncState('local');
+      return;
+    }
     let cancelled = false;
     setSyncState('connecting');
     Promise.all([
@@ -259,7 +268,13 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [cloudKitConfig]);
+  }, [cloudKitConfig, cloudKitRetryTick]);
+
+  const handleRetryCloudKit = () => {
+    const refreshed = loadCloudKitConfig();
+    setCloudKitConfig(refreshed);
+    setCloudKitRetryTick((n) => n + 1);
+  };
 
   const navigatePortal = (open: boolean) => {
     setPortalActive(open);
@@ -393,20 +408,47 @@ export default function App() {
     return Array.from(byId.values()).sort((a, b) => b.timestamp - a.timestamp);
   }, [reports, communityReports]);
 
-  const finishOnboarding = async (rawPassword: string, includeDemoData: boolean) => {
+  const finishOnboarding = async (_rawPassword: string, includeDemoData: boolean) => {
     const cleanName = name.trim() || DEMO_PROFILE_DEFAULTS.firstName;
-    const cleanUser =
-      username.trim().toLowerCase().replace(/^@/, '') || DEMO_PROFILE_DEFAULTS.username;
-    const hash = await hashPassword(rawPassword || 'demo-blob');
+    const validation = validateUsernameFormat(username);
+    if (!validation.valid) {
+      showAlert(
+        'Blob',
+        language === 'ro'
+          ? 'Folosește doar litere mici (a-z), cifre (0-9), underscore (_) și punct (.), 3–20 caractere, fără spații.'
+          : 'Use only lowercase letters (a-z), numbers (0-9), underscore (_), and dot (.), 3–20 characters, no spaces.'
+      );
+      return;
+    }
+    const cleanUser = validation.username;
 
+    // Do not persist password hashes in client-side localStorage.
     const profile = {
       firstName: cleanName,
       username: cleanUser,
-      passwordHash: hash,
+      passwordHash: '',
       avatarDataUrl,
       language,
       createdAt: Date.now(),
     };
+
+    // Atomically claim the username on the server before completing onboarding.
+    try {
+      if (cloudKitConfig.enabled) setSyncState('connecting');
+      await syncProfileToCloudKit(cloudKitConfig, profile);
+      if (cloudKitConfig.enabled) setSyncState('synced');
+    } catch (err) {
+      if (cloudKitConfig.enabled) setSyncState('error');
+      showAlert(
+        'Blob',
+        err instanceof Error
+          ? err.message
+          : language === 'ro'
+            ? 'Acest nume de utilizator nu este disponibil.'
+            : 'This username is not available.'
+      );
+      return;
+    }
 
     if (includeDemoData && reports.length === 0) {
       const seeded = createDemoUserReports(language, cleanUser);
@@ -420,15 +462,8 @@ export default function App() {
     saveProfileToStorage(profile);
     setName(cleanName);
     setUsername(cleanUser);
-    setPasswordHash(hash);
+    setPasswordHash('');
     setOnboarded(true);
-
-    if (cloudKitConfig.enabled) {
-      setSyncState('connecting');
-      syncProfileToCloudKit(cloudKitConfig, profile)
-        .then(() => setSyncState('synced'))
-        .catch(() => setSyncState('error'));
-    }
   };
 
   const handleUpdateAvatar = (dataUrl: string) => {
@@ -589,37 +624,30 @@ export default function App() {
 
   // --- Portal & Role Management Handlers ---
 
-  const handlePortalAuthenticated = (session: PortalSession) => {
+  const handlePortalAuthenticated = (session: PortalSession, partner?: PartnerAccount) => {
     setPortalSession(session);
-    savePortalSession(session);
+    if (partner) {
+      setPartners((prev) => {
+        const without = prev.filter((p) => p.id !== partner.id);
+        return [partner, ...without];
+      });
+    }
+    if (session.role === 'admin') {
+      void fetchAdminPartners()
+        .then((serverPartners) => {
+          setPartners(serverPartners);
+          savePartnersToStorage(serverPartners);
+        })
+        .catch(() => {
+          // Keep current list on transient fetch error
+        });
+    }
   };
 
   const handlePortalSignOut = () => {
     clearPortalSession();
     setPortalSession(null);
-  };
-
-  const handleRegisterPartner = async (partner: PartnerAccount) => {
-    const next = [partner, ...partners];
-    setPartners(next);
-    savePartnersToStorage(next);
-
-    if (cloudKitConfig.enabled) {
-      setSyncState('connecting');
-      try {
-        const recName = await syncPartnerToCloudKit(cloudKitConfig, partner);
-        if (recName) {
-          const withRec = next.map((p) =>
-            p.id === partner.id ? { ...p, cloudKitRecordName: recName } : p
-          );
-          setPartners(withRec);
-          savePartnersToStorage(withRec);
-        }
-        setSyncState('synced');
-      } catch {
-        setSyncState('error');
-      }
-    }
+    void logoutPortalSession();
   };
 
   const handleCreateReward = async (
@@ -806,15 +834,19 @@ export default function App() {
   };
 
   const handleUpdatePartnerStatus = async (partnerId: string, status: PartnerStatus) => {
-    const next = partners.map((p) => (p.id === partnerId ? { ...p, status } : p));
+    let updated: PartnerAccount | undefined;
+    if (portalSession?.role === 'admin') {
+      updated = await updateAdminPartnerStatus(partnerId, status);
+    }
+    const next = partners.map((p) => (p.id === partnerId ? updated ?? { ...p, status } : p));
     setPartners(next);
     savePartnersToStorage(next);
 
-    const updated = next.find((p) => p.id === partnerId);
-    if (cloudKitConfig.enabled && updated) {
+    const target = updated ?? next.find((p) => p.id === partnerId);
+    if (cloudKitConfig.enabled && target) {
       setSyncState('connecting');
       try {
-        await syncPartnerToCloudKit(cloudKitConfig, updated);
+        await syncPartnerToCloudKit(cloudKitConfig, target);
         setSyncState('synced');
       } catch {
         setSyncState('error');
@@ -823,6 +855,9 @@ export default function App() {
   };
 
   const handleDeletePartner = async (partnerId: string) => {
+    if (portalSession?.role === 'admin') {
+      await deleteAdminPartner(partnerId);
+    }
     const nextPartners = partners.filter((p) => p.id !== partnerId);
     setPartners(nextPartners);
     savePartnersToStorage(nextPartners);
@@ -902,10 +937,8 @@ export default function App() {
             language={language}
             colors={colors}
             isDark={isDark}
-            partners={partners}
             onBackToApp={() => navigatePortal(false)}
             onAuthenticated={handlePortalAuthenticated}
-            onRegisterPartner={handleRegisterPartner}
           />
         ) : portalSession.role === 'partner' ? (
           <PartnerDashboard
@@ -980,7 +1013,16 @@ export default function App() {
         className="relative flex h-full w-full max-w-[440px] flex-col overflow-hidden"
         style={{ backgroundColor: isNativeMapActive ? 'transparent' : colors.bg }}
       >
-        {!onboarded ? (
+        {!cloudKitConfig.enabled || syncState !== 'synced' ? (
+          <CloudKitRequiredView
+            language={language}
+            colors={colors}
+            configured={cloudKitConfig.enabled}
+            connecting={cloudKitConfig.enabled && syncState === 'connecting'}
+            onRetry={handleRetryCloudKit}
+            onOpenPortal={() => navigatePortal(true)}
+          />
+        ) : !onboarded ? (
           <div className="no-scrollbar h-full overflow-y-auto">
             <Onboarding
               name={name}

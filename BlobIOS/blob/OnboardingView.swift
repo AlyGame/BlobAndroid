@@ -28,6 +28,7 @@ struct OnboardingView: View {
     @AppStorage("firstName") private var savedFirstName: String = ""
 
     @StateObject private var localization = LocalizationManager()
+    @ObservedObject private var cloudKit = CloudKitService.shared
 
     @State private var currentStep: OnboardingStep = .profileSetup
     @State private var firstName: String = ""
@@ -63,26 +64,66 @@ struct OnboardingView: View {
         trimmedFirstName.count >= 2
     }
 
+    private var isCloudKitConnected: Bool {
+        cloudKit.iCloudStatus == .available && !cloudKit.isLocalOnly
+    }
+
     private var isUsernameValid: Bool {
-        let clean = trimmedUsername.sanitizedUsername
-        return (3...20).contains(trimmedUsername.count)
-            && !trimmedUsername.contains(" ")
-            && trimmedUsername == clean
-            && !trimmedUsername.isProhibitedUsername
-            && !clean.isProhibitedUsername
-            && isUsernameAvailableState != false
+        !username.isProhibitedUsername
+            && !username.containsDisallowedWhitespace
+            && username.isValidUsernameFormat
+            && isUsernameAvailableState == true
     }
 
     private var isFormValid: Bool {
-        isFirstNameValid && isUsernameValid && !isCheckingUsername
+        isCloudKitConnected && isFirstNameValid && isUsernameValid && !isCheckingUsername
+    }
+
+    private func clearUsernameValidationError() {
+        let validationErrors: Set<String> = [
+            localization.text(L10nKey.usernameTaken),
+            localization.text(L10nKey.usernameProhibited),
+            localization.text(L10nKey.usernameNoSpaces),
+            localization.text(L10nKey.usernameInvalidChars),
+            localization.text(L10nKey.usernameTooShort),
+            localization.text(L10nKey.cloudKitRequiredError)
+        ]
+        if let current = errorMessage, validationErrors.contains(current) {
+            errorMessage = nil
+        }
     }
 
     private func checkUsernameAvailability(_ name: String) {
         usernameCheckTask?.cancel()
-        let clean = name.sanitizedUsername
-        guard clean.count >= 3, !name.contains(" ") else {
+        guard !name.isEmpty else {
             isCheckingUsername = false
             isUsernameAvailableState = nil
+            clearUsernameValidationError()
+            return
+        }
+        // Verifică mai întâi numele interzise (ex. "Adolf Hitler") pentru a afișa mesajul clar de moderare
+        if name.isProhibitedUsername {
+            isCheckingUsername = false
+            isUsernameAvailableState = false
+            errorMessage = localization.text(L10nKey.usernameProhibited)
+            return
+        }
+        if name.containsDisallowedWhitespace {
+            isCheckingUsername = false
+            isUsernameAvailableState = false
+            errorMessage = localization.text(L10nKey.usernameNoSpaces)
+            return
+        }
+        guard name.isValidUsernameFormat else {
+            isCheckingUsername = false
+            isUsernameAvailableState = false
+            errorMessage = localization.text(L10nKey.usernameInvalidChars)
+            return
+        }
+        guard isCloudKitConnected else {
+            isCheckingUsername = false
+            isUsernameAvailableState = false
+            errorMessage = localization.text(L10nKey.cloudKitRequiredError)
             return
         }
 
@@ -91,7 +132,7 @@ struct OnboardingView: View {
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }
 
-            let status = await CloudKitService.shared.checkUsernameStatus(clean)
+            let status = await CloudKitService.shared.checkUsernameStatus(name)
             guard !Task.isCancelled else { return }
 
             await MainActor.run {
@@ -99,14 +140,10 @@ struct OnboardingView: View {
                 switch status {
                 case .available:
                     self.isUsernameAvailableState = true
-                    if self.errorMessage == self.localization.text(L10nKey.usernameTaken)
-                        || self.errorMessage == self.localization.text(L10nKey.usernameProhibited)
-                        || self.errorMessage == self.localization.text(L10nKey.usernameTooShort) {
-                        self.errorMessage = nil
-                    }
+                    self.clearUsernameValidationError()
                 case .ownedByCurrentICloud(let displayName):
                     self.isUsernameAvailableState = true
-                    if self.firstName.isEmpty && !displayName.isEmpty && displayName != clean {
+                    if self.firstName.isEmpty && !displayName.isEmpty && displayName != name {
                         self.firstName = displayName
                     }
                     self.errorMessage = nil
@@ -118,9 +155,19 @@ struct OnboardingView: View {
                     self.isUsernameAvailableState = false
                     self.errorMessage = self.localization.text(L10nKey.usernameTaken)
                     UINotificationFeedbackGenerator().notificationOccurred(.warning)
-                case .invalid, .reserved:
+                case .invalid:
+                    self.isUsernameAvailableState = false
+                    if name.containsDisallowedWhitespace {
+                        self.errorMessage = self.localization.text(L10nKey.usernameNoSpaces)
+                    } else {
+                        self.errorMessage = self.localization.text(L10nKey.usernameInvalidChars)
+                    }
+                case .reserved:
                     self.isUsernameAvailableState = false
                     self.errorMessage = self.localization.text(L10nKey.usernameTooShort)
+                case .error(let msg):
+                    self.isUsernameAvailableState = false
+                    self.errorMessage = msg
                 }
             }
         }
@@ -421,10 +468,7 @@ struct OnboardingView: View {
                         .foregroundStyle(Color(uiColor: .label))
                         .submitLabel(.next)
                         .onChange(of: username) { _, newValue in
-                            if newValue.contains(" ") {
-                                username = newValue.sanitizedUsername
-                            }
-                            checkUsernameAvailability(username)
+                            checkUsernameAvailability(newValue)
                         }
                         .onSubmit {
                             focusedField = .referralCode
@@ -580,6 +624,12 @@ struct OnboardingView: View {
     }
 
     private func proceedToShowcase() {
+        guard isCloudKitConnected else {
+            errorMessage = localization.text(L10nKey.cloudKitRequiredError)
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+            return
+        }
+
         guard isFirstNameValid else {
             errorMessage = localization.text(L10nKey.firstNameTooShort)
             focusedField = .firstName
@@ -587,11 +637,27 @@ struct OnboardingView: View {
             return
         }
 
-        if trimmedUsername.isProhibitedUsername || trimmedUsername.sanitizedUsername.isProhibitedUsername {
+        if username.isProhibitedUsername {
             isUsernameAvailableState = false
             errorMessage = localization.text(L10nKey.usernameProhibited)
             focusedField = .username
             UINotificationFeedbackGenerator().notificationOccurred(.error)
+            return
+        }
+
+        if username.containsDisallowedWhitespace {
+            isUsernameAvailableState = false
+            errorMessage = localization.text(L10nKey.usernameNoSpaces)
+            focusedField = .username
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+            return
+        }
+
+        guard username.isValidUsernameFormat else {
+            isUsernameAvailableState = false
+            errorMessage = localization.text(L10nKey.usernameInvalidChars)
+            focusedField = .username
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
             return
         }
 
@@ -604,7 +670,7 @@ struct OnboardingView: View {
         }
 
         guard isUsernameValid else {
-            errorMessage = localization.text(L10nKey.usernameTooShort)
+            errorMessage = localization.text(L10nKey.usernameInvalidChars)
             focusedField = .username
             UINotificationFeedbackGenerator().notificationOccurred(.warning)
             return
@@ -614,9 +680,9 @@ struct OnboardingView: View {
         errorMessage = nil
 
         savedFirstName = trimmedFirstName
-        savedUsername = trimmedUsername
+        savedUsername = username
         UserDefaults.standard.set(trimmedFirstName, forKey: "firstName")
-        UserDefaults.standard.set(trimmedUsername, forKey: "username")
+        UserDefaults.standard.set(username, forKey: "username")
         UserDefaults.standard.synchronize()
 
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -761,11 +827,32 @@ struct OnboardingView: View {
     }
 
     private func finishOnboarding() {
-        isSaving = true
-        UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+        guard isCloudKitConnected else {
+            errorMessage = localization.text(L10nKey.cloudKitRequiredError)
+            currentStep = .profileSetup
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+            return
+        }
 
         let finalFirstName = trimmedFirstName.isEmpty ? (UserDefaults.standard.string(forKey: "firstName") ?? savedFirstName) : trimmedFirstName
-        let finalUsername = trimmedUsername.isEmpty ? (UserDefaults.standard.string(forKey: "username") ?? savedUsername) : trimmedUsername
+        let finalUsername = username.isEmpty ? (UserDefaults.standard.string(forKey: "username") ?? savedUsername) : username
+
+        guard !finalUsername.isProhibitedUsername,
+              !finalUsername.containsDisallowedWhitespace,
+              finalUsername.isValidUsernameFormat else {
+            isUsernameAvailableState = false
+            errorMessage = finalUsername.isProhibitedUsername
+                ? localization.text(L10nKey.usernameProhibited)
+                : (finalUsername.containsDisallowedWhitespace
+                    ? localization.text(L10nKey.usernameNoSpaces)
+                    : localization.text(L10nKey.usernameInvalidChars))
+            currentStep = .profileSetup
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+            return
+        }
+
+        isSaving = true
+        UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
 
         savedFirstName = finalFirstName
         savedUsername = finalUsername

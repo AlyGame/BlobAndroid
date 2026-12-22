@@ -8645,8 +8645,11 @@ private struct ProhibitedUsernameGateView: View {
                 case .invalid, .reserved:
                     isAvailable = false
                     errorMessage = isEnglish
-                        ? "Username must be between 3 and 20 characters"
-                        : "Numele de utilizator trebuie să aibă între 3 și 20 de caractere"
+                        ? "Use 3-20 characters: only a-z, 0-9, _, and ., with no spaces."
+                        : "Folosește 3-20 caractere: doar a-z, 0-9, _ și ., fără spații."
+                case .error(let msg):
+                    isAvailable = false
+                    errorMessage = msg
                 }
             }
         }

@@ -11,8 +11,8 @@ import { copy, GREEN, IOS_RED } from '../copy';
 import type { CloudKitConfig, Language, ThemeColors } from '../types';
 import {
   checkUsernameStatus,
-  isProhibitedUsername,
-  sanitizeUsername,
+  isBannedUsername,
+  validateUsernameFormat,
 } from '../services/cloudkit';
 import { getAssetUrl } from '../utils/platform';
 
@@ -40,61 +40,92 @@ export function UsernameModerationView({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
-  const cleanNew = sanitizeUsername(newUsername);
+  const cleanNew = newUsername;
+  const formatCheck = validateUsernameFormat(newUsername);
   const isSyntaxValid =
-    cleanNew.length >= 3 &&
-    cleanNew.length <= 20 &&
-    !newUsername.includes(' ') &&
-    cleanNew !== sanitizeUsername(currentUsername) &&
-    !isProhibitedUsername(cleanNew) &&
-    !isProhibitedUsername(newUsername);
+    formatCheck.valid &&
+    newUsername !== currentUsername;
   const canSubmit = isSyntaxValid && available === true && !isChecking && !isSaving;
 
   useEffect(() => {
-    if (cleanNew.length < 3 || newUsername.includes(' ')) {
+    if (!newUsername) {
       setIsChecking(false);
       setAvailable(null);
-      if (newUsername && isProhibitedUsername(newUsername)) {
-        setAvailable(false);
-        setErrorMessage(t.usernameProhibited);
-      } else {
-        setErrorMessage(null);
-      }
+      setErrorMessage(null);
       return;
     }
 
-    if (isProhibitedUsername(newUsername) || isProhibitedUsername(cleanNew)) {
+    const validation = validateUsernameFormat(newUsername);
+    if (!validation.valid) {
       setIsChecking(false);
       setAvailable(false);
-      setErrorMessage(t.usernameProhibited);
+      setErrorMessage(
+        validation.status === 'reserved'
+          ? language === 'ro'
+            ? 'Acest nume de utilizator este rezervat sau nepermis.'
+            : 'This username is reserved or not allowed.'
+          : language === 'ro'
+            ? 'Folosește 3-20 caractere: doar a-z, 0-9, _ și ., fără spații.'
+            : 'Use 3-20 characters: only a-z, 0-9, _, and ., with no spaces.'
+      );
       return;
     }
 
     let cancelled = false;
     setIsChecking(true);
     const timer = window.setTimeout(async () => {
-      const res = await checkUsernameStatus(cloudKitConfig, cleanNew);
-      if (cancelled) return;
-      setIsChecking(false);
-      switch (res.status) {
-        case 'available':
-        case 'owned_by_current':
-          setAvailable(true);
-          setErrorMessage(null);
-          break;
-        case 'prohibited':
-          setAvailable(false);
-          setErrorMessage(t.usernameProhibited);
-          break;
-        case 'taken':
-          setAvailable(false);
-          setErrorMessage(t.usernameTaken);
-          break;
-        case 'invalid':
-        case 'reserved':
-          setAvailable(false);
-          setErrorMessage(t.usernameInvalid);
-          break;
+      try {
+        const res = await checkUsernameStatus(cloudKitConfig, newUsername);
+        if (cancelled) return;
+        setIsChecking(false);
+        switch (res.status) {
+          case 'available':
+          case 'ownedByCurrent':
+            setAvailable(true);
+            setErrorMessage(null);
+            break;
+          case 'reserved':
+            setAvailable(false);
+            setErrorMessage(
+              language === 'ro'
+                ? 'Acest nume de utilizator este rezervat sau nepermis.'
+                : 'This username is reserved or not allowed.'
+            );
+            break;
+          case 'takenByOther':
+            setAvailable(false);
+            setErrorMessage(
+              language === 'ro'
+                ? 'Acest nume de utilizator este deja folosit.'
+                : 'This username is already taken.'
+            );
+            break;
+          case 'error':
+            setAvailable(false);
+            setErrorMessage(
+              language === 'ro'
+                ? 'Nu am putut verifica disponibilitatea. Încearcă din nou.'
+                : 'Could not verify availability. Please try again.'
+            );
+            break;
+          case 'invalid':
+            setAvailable(false);
+            setErrorMessage(
+              language === 'ro'
+                ? 'Folosește 3-20 caractere: doar a-z, 0-9, _ și ., fără spații.'
+                : 'Use 3-20 characters: only a-z, 0-9, _, and ., with no spaces.'
+            );
+            break;
+        }
+      } catch {
+        if (cancelled) return;
+        setIsChecking(false);
+        setAvailable(false);
+        setErrorMessage(
+          language === 'ro'
+            ? 'Nu am putut verifica disponibilitatea. Încearcă din nou.'
+            : 'Could not verify availability. Please try again.'
+        );
       }
     }, 220);
 
@@ -102,27 +133,28 @@ export function UsernameModerationView({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [
-    newUsername,
-    cleanNew,
-    cloudKitConfig,
-    t.usernameProhibited,
-    t.usernameTaken,
-    t.usernameInvalid,
-  ]);
+  }, [newUsername, cloudKitConfig, language]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isProhibitedUsername(newUsername) || isProhibitedUsername(cleanNew)) {
+    if (isBannedUsername(newUsername)) {
       setAvailable(false);
-      setErrorMessage(t.usernameProhibited);
+      setErrorMessage(
+        language === 'ro'
+          ? 'Acest nume de utilizator este rezervat sau nepermis.'
+          : 'This username is reserved or not allowed.'
+      );
       return;
     }
     if (!isSyntaxValid) {
-      setErrorMessage(t.usernameInvalid);
+      setErrorMessage(
+        language === 'ro'
+          ? 'Folosește 3-20 caractere: doar a-z, 0-9, _ și ., fără spații.'
+          : 'Use 3-20 characters: only a-z, 0-9, _, and ., with no spaces.'
+      );
       return;
     }
-    if (available === false) {
+    if (available !== true) {
       return;
     }
     setIsSaving(true);
@@ -169,14 +201,16 @@ export function UsernameModerationView({
           className="mt-[18px] text-center text-[25px] leading-[1.18] font-bold tracking-[-0.4px]"
           style={{ color: colors.text }}
         >
-          {t.renameRequiredTitle}
+          {language === 'ro' ? 'Actualizează numele de utilizator' : 'Update Username'}
         </h1>
 
         <p
           className="mt-[8px] max-w-[330px] text-center text-[14px] leading-[1.42]"
           style={{ color: colors.secondary }}
         >
-          {t.renameRequiredDesc.replace('{username}', sanitizeUsername(currentUsername) || currentUsername)}
+          {language === 'ro'
+            ? `Numele actual @${currentUsername} nu este permis. Alege unul nou.`
+            : `Your current username @${currentUsername} is not allowed. Choose a new one.`}
         </p>
 
         <div
@@ -196,10 +230,10 @@ export function UsernameModerationView({
             }}
           >
             <span className="text-[12px] font-medium" style={{ color: colors.secondary }}>
-              {t.renameCurrentBadge}
+              {language === 'ro' ? 'Actual' : 'Current'}
             </span>
             <span className="text-[13px] font-semibold line-through" style={{ color: IOS_RED }}>
-              @{sanitizeUsername(currentUsername) || currentUsername}
+              @{currentUsername}
             </span>
           </div>
 
@@ -232,12 +266,12 @@ export function UsernameModerationView({
             <input
               type="text"
               value={newUsername}
-              onChange={(e) => setNewUsername(sanitizeUsername(e.target.value))}
+              onChange={(e) => setNewUsername(e.target.value)}
               placeholder={t.usernamePlaceholder}
               autoCapitalize="none"
               autoCorrect="off"
               autoComplete="username"
-              maxLength={20}
+              maxLength={24}
               className={`w-full bg-transparent py-[11px] text-[15.5px] ${placeholderClass} outline-none`}
               style={{ color: colors.text }}
             />
@@ -288,14 +322,16 @@ export function UsernameModerationView({
               <Loader2 size={19} className="animate-spin" />
             ) : (
               <>
-                <span>{t.renameRequiredBtn}</span>
+                <span>{language === 'ro' ? 'Salvează numele' : 'Save username'}</span>
                 <ArrowRight size={17} strokeWidth={2.4} />
               </>
             )}
           </button>
 
           <p className="text-center text-[11.5px]" style={{ color: colors.secondary }}>
-            {t.renameRequiredNote}
+            {language === 'ro'
+              ? 'Folosește doar a-z, 0-9, _ și . (3–20 caractere).'
+              : 'Use only a-z, 0-9, _, and . (3–20 characters).'}
           </p>
         </div>
       </form>
