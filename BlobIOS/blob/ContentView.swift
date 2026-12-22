@@ -4028,12 +4028,13 @@ struct MapView: View {
     @AppStorage("appLanguage") private var storedLanguage: String = "ro"
     private var isEnglish: Bool { storedLanguage == "en" }
 
-    @State private var position: MapCameraPosition = .userLocation(fallback: .automatic)
+    @State private var position: MapCameraPosition = .automatic
     @State private var selectedPinID: String?
     @State private var selectedReport: EnvReport?
     @State private var selectedCluster: ClusteredReportPin?
     @State private var mapCameraDistance: Double = 3500
     @State private var cachedPins: [ClusteredReportPin] = []
+    @State private var hasCenteredInitially: Bool = false
 
     // Căutare pe hartă (internă, nu afișată utilizatorului)
     @State private var searchText: String = ""
@@ -4156,7 +4157,7 @@ struct MapView: View {
     }
 
     private var interactiveMap: some View {
-        Map(position: $position, selection: $selectedPinID) {
+        Map(position: $position, interactionModes: .all) {
             UserAnnotation()
 
             ForEach(model.friendLocations.keys.sorted(), id: \.self) { username in
@@ -4193,8 +4194,10 @@ struct MapView: View {
                         }
                     }
                     .contentShape(Rectangle())
+                    .onTapGesture {
+                        selectPin(pin)
+                    }
                 }
-                .tag(pin.id)
             }
         }
         .mapStyle(.standard(emphasis: .muted))
@@ -4211,6 +4214,20 @@ struct MapView: View {
             }
             mapCameraDistance = nextDistance
             rebuildClusteredPins()
+        }
+    }
+
+    private func selectPin(_ pin: ClusteredReportPin) {
+        Eco.Haptics.tap(.light)
+        withAnimation(Eco.Motion.standard) {
+            selectedPinID = pin.id
+            if pin.isCluster {
+                selectedReport = nil
+                selectedCluster = pin
+            } else {
+                selectedCluster = nil
+                selectedReport = pin.reports.first
+            }
         }
     }
 
@@ -4286,24 +4303,6 @@ struct MapView: View {
             .padding(.bottom, hasCallout ? 300 : 100)
             .animation(.spring(response: 0.38, dampingFraction: 0.78), value: hasCallout)
         }
-        .onChange(of: selectedPinID) { _, pinID in
-            guard let pinID else {
-                selectedReport = nil
-                selectedCluster = nil
-                return
-            }
-            guard let pin = cachedPins.first(where: { $0.id == pinID }) else { return }
-            Eco.Haptics.tap(.light)
-            withAnimation(Eco.Motion.standard) {
-                if pin.isCluster {
-                    selectedReport = nil
-                    selectedCluster = pin
-                } else {
-                    selectedCluster = nil
-                    selectedReport = pin.reports.first
-                }
-            }
-        }
         .onChange(of: activeFilter) { _, _ in
             rebuildClusteredPins()
         }
@@ -4316,6 +4315,10 @@ struct MapView: View {
         .onAppear {
             rebuildClusteredPins()
             LocationManager.shared.requestPermission()
+            if !hasCenteredInitially, let userCoord = LocationManager.shared.userLocation?.coordinate {
+                hasCenteredInitially = true
+                position = .camera(MapCamera(centerCoordinate: userCoord, distance: 3200))
+            }
         }
     }
 
@@ -8323,58 +8326,46 @@ struct ContentView: View {
                 )
                 .preferredColorScheme(AppTheme(rawValue: storedTheme)?.colorScheme)
             } else if showingMainContent {
-                ZStack(alignment: .top) {
-                    TabView(selection: $selectedTab) {
-                        HomeView()
-                            .tabItem {
-                                Label(isEnglish ? "Scan" : "Scanare", systemImage: "viewfinder")
+                ZStack(alignment: .bottom) {
+                    Group {
+                        switch selectedTab {
+                        case .home:
+                            HomeView()
+                        case .map:
+                            MapView()
+                        case .rewards:
+                            if showRewardsTab {
+                                RewardsView()
+                            } else {
+                                HomeView()
                             }
-                            .tag(Tabs.home)
-
-                        MapView()
-                            .tabItem {
-                                Label(isEnglish ? "Map" : "Hartă", systemImage: "map")
-                            }
-                            .tag(Tabs.map)
-
-                        if showRewardsTab {
-                            RewardsView()
-                                .tabItem {
-                                    Label(isEnglish ? "Rewards" : "Recompense", systemImage: "gift.fill")
-                                }
-                                .tag(Tabs.rewards)
+                        case .profil:
+                            ProfilView()
                         }
-
-                        ProfilView()
-                            .tabItem {
-                                Label(isEnglish ? "Profile" : "Profil", systemImage: "person")
-                            }
-                            .tag(Tabs.profil)
                     }
-                    .toolbar(.hidden, for: .tabBar)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .tint(.green)
                     .preferredColorScheme(AppTheme(rawValue: storedTheme)?.colorScheme)
                     .environment(model)
                     .background(Color(uiColor: .systemBackground).ignoresSafeArea())
-                    .overlay(alignment: .bottom) {
-                        HStack(spacing: 4) {
-                            floatingTab(title: isEnglish ? "Scan" : "Scanare", icon: "viewfinder", tab: .home)
-                            floatingTab(title: isEnglish ? "Map" : "Hartă", icon: "map.fill", tab: .map)
-                            if showRewardsTab {
-                                floatingTab(title: isEnglish ? "Rewards" : "Recompense", icon: "gift.fill", tab: .rewards)
-                            }
-                            floatingTab(title: isEnglish ? "Profile" : "Profil", icon: "person.fill", tab: .profil)
+
+                    HStack(spacing: 4) {
+                        floatingTab(title: isEnglish ? "Scan" : "Scanare", icon: "viewfinder", tab: .home)
+                        floatingTab(title: isEnglish ? "Map" : "Hartă", icon: "map.fill", tab: .map)
+                        if showRewardsTab {
+                            floatingTab(title: isEnglish ? "Rewards" : "Recompense", icon: "gift.fill", tab: .rewards)
                         }
-                        .padding(6)
-                        .background(.regularMaterial, in: Capsule())
-                        .overlay(Capsule().strokeBorder(.white.opacity(0.75), lineWidth: 1))
-                        .shadow(color: .black.opacity(0.11), radius: 22, x: 0, y: 8)
-                        .padding(.horizontal, 52)
-                        .padding(.bottom, 8)
-                        .environment(model)
-                        .allowsHitTesting(true)
-                        .zIndex(1000)
+                        floatingTab(title: isEnglish ? "Profile" : "Profil", icon: "person.fill", tab: .profil)
                     }
+                    .padding(6)
+                    .background(.regularMaterial, in: Capsule())
+                    .overlay(Capsule().strokeBorder(.white.opacity(0.75), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.11), radius: 22, x: 0, y: 8)
+                    .padding(.horizontal, 52)
+                    .padding(.bottom, 8)
+                    .environment(model)
+                    .allowsHitTesting(true)
+                    .zIndex(1000)
 
                     if let req = model.newFriendRequestBanner {
                         InAppFriendRequestBanner(

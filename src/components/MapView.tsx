@@ -210,7 +210,12 @@ export function MapView({
           const r = el.getBoundingClientRect();
           return { x: r.left, y: r.top, w: r.width, h: r.height };
         })
-        .filter((r) => r.w > 0 && r.h > 0);
+        .filter(
+          (r) =>
+            r.w > 0 &&
+            r.h > 0 &&
+            (r.w < window.innerWidth * 0.96 || r.h < window.innerHeight * 0.72)
+        );
       bridge.messageHandlers.blobMapHitZones.postMessage(rects);
     };
     const raf = requestAnimationFrame(postHitZones);
@@ -224,6 +229,10 @@ export function MapView({
       cancelAnimationFrame(raf);
       window.removeEventListener('resize', postHitZones);
       observer.disconnect();
+      const bridge = (window as unknown as {
+        webkit?: { messageHandlers?: { blobMapHitZones?: { postMessage: (v: unknown) => void } } };
+      }).webkit;
+      bridge?.messageHandlers?.blobMapHitZones?.postMessage([]);
     };
   }, [isNativeIOS, selectedReport, mapFilter, language]);
 
@@ -327,7 +336,7 @@ export function MapView({
       {selectedReport && (
         <Glass
           variant="regular"
-          className="sheet-enter !absolute right-[16px] bottom-[calc(96px+env(safe-area-inset-bottom,0px))] left-[16px] z-[1000] flex items-center gap-[12px] rounded-[22px] p-[12px] !bg-white/92 dark:!bg-[#1c1c1e]/92 shadow-[0_6px_24px_rgba(0,0,0,0.16)]"
+          className="sheet-enter pointer-events-auto !absolute right-[16px] bottom-[calc(96px+env(safe-area-inset-bottom,0px))] left-[16px] z-[1000] flex items-center gap-[12px] rounded-[22px] p-[12px] !bg-white/92 dark:!bg-[#1c1c1e]/92 shadow-[0_6px_24px_rgba(0,0,0,0.16)]"
         >
           {selectedReport.photoDataUrl ? (
             <img
@@ -390,7 +399,7 @@ export function MapView({
       <Glass
         variant="regular"
         interactive
-        className="!absolute right-[16px] bottom-[calc(96px+env(safe-area-inset-bottom,0px))] z-[990] flex h-[48px] w-[48px] items-center justify-center rounded-full !bg-white/88 dark:!bg-[#242c38]/82 shadow-[0_4px_18px_rgba(0,0,0,0.28)] transition-opacity"
+        className="pointer-events-auto !absolute right-[16px] bottom-[calc(96px+env(safe-area-inset-bottom,0px))] z-[990] flex h-[48px] w-[48px] items-center justify-center rounded-full !bg-white/88 dark:!bg-[#242c38]/82 shadow-[0_4px_18px_rgba(0,0,0,0.28)] transition-opacity"
         style={{
           opacity: selectedReport ? 0 : 1,
           pointerEvents: selectedReport ? 'none' : 'auto',

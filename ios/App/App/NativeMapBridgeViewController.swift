@@ -7,10 +7,23 @@ import WebKit
 final class PassThroughWebView: WKWebView {
     var passThroughEnabled = false
     var interactiveRects: [CGRect] = []
+    weak var tabBarRef: UITabBar?
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if let tabBar = tabBarRef, !tabBar.isHidden {
+            let pointInTabBar = tabBar.convert(point, from: self)
+            if tabBar.bounds.contains(pointInTabBar) {
+                return nil
+            }
+        }
         if passThroughEnabled {
-            let insideUI = interactiveRects.contains { $0.contains(point) }
+            let insideUI = interactiveRects.contains { rect in
+                guard rect.width > 0, rect.height > 0,
+                      rect.width < bounds.width * 0.96 || rect.height < bounds.height * 0.72 else {
+                    return false
+                }
+                return rect.contains(point)
+            }
             if !insideUI {
                 return nil
             }
@@ -114,6 +127,8 @@ final class NativeMapBridgeViewController: CAPBridgeViewController, WKScriptMess
             tabBar.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         nativeTabBar = tabBar
+        passThroughWebView?.tabBarRef = tabBar
+        view.bringSubviewToFront(tabBar)
 
         // 3. Configure WebView dark flat background & JS <-> Native bridges
         webView.isOpaque = false
@@ -235,15 +250,24 @@ final class NativeMapBridgeViewController: CAPBridgeViewController, WKScriptMess
     }
 
     private func setActiveTab(_ tab: String) {
+        let wasMap = (activeTab == "map")
         activeTab = tab
         let isMap = (tab == "map")
         nativeMap?.isHidden = !isMap
+        nativeMap?.isUserInteractionEnabled = isMap
+        nativeMap?.isScrollEnabled = true
+        nativeMap?.isZoomEnabled = true
+        nativeMap?.isRotateEnabled = true
+        nativeMap?.isPitchEnabled = true
         passThroughWebView?.passThroughEnabled = isMap
+        if !isMap {
+            passThroughWebView?.interactiveRects = []
+        }
         bridge?.webView?.isOpaque = false
         bridge?.webView?.backgroundColor = isMap ? .clear : .black
         bridge?.webView?.scrollView.isOpaque = false
         bridge?.webView?.scrollView.backgroundColor = isMap ? .clear : .black
-        if isMap {
+        if isMap && !wasMap {
             hasCenteredOnUser = false
             switch locationManager.authorizationStatus {
             case .notDetermined:
@@ -268,8 +292,11 @@ final class NativeMapBridgeViewController: CAPBridgeViewController, WKScriptMess
             }
             nativeMap?.setNeedsLayout()
         }
-        if let items = nativeTabBar?.items, let idx = tabIds.firstIndex(of: tab) {
-            nativeTabBar?.selectedItem = items[idx]
+        if let tabBar = nativeTabBar {
+            if let items = tabBar.items, let idx = tabIds.firstIndex(of: tab) {
+                tabBar.selectedItem = items[idx]
+            }
+            view.bringSubviewToFront(tabBar)
         }
     }
 
@@ -284,8 +311,11 @@ final class NativeMapBridgeViewController: CAPBridgeViewController, WKScriptMess
                 if let tab = payload["tab"] as? String {
                     self.setActiveTab(tab)
                 }
-                if let visible = payload["visible"] as? Bool {
-                    self.nativeTabBar?.isHidden = !visible
+                if let visible = payload["visible"] as? Bool, let tabBar = self.nativeTabBar {
+                    tabBar.isHidden = !visible
+                    if visible {
+                        self.view.bringSubviewToFront(tabBar)
+                    }
                 }
                 if let labels = payload["labels"] as? [String], labels.count == 4, let items = self.nativeTabBar?.items {
                     for (i, title) in labels.enumerated() {
