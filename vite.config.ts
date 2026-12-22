@@ -20,6 +20,14 @@ export default defineConfig(({ mode }) => {
     build: {
       outDir: 'dist',
       emptyOutDir: true,
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (id.includes('node_modules/maplibre-gl')) return 'maplibre';
+            if (id.includes('node_modules/lucide-react')) return 'icons';
+          },
+        },
+      },
     },
     server: {
       host: '0.0.0.0',

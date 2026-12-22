@@ -78,10 +78,6 @@ enum L10nKey {
     case usernamePlaceholder
     case usernameHint
     case usernameTooShort
-    case passwordPlaceholder
-    case confirmPasswordPlaceholder
-    case passwordTooShort
-    case passwordsDoNotMatch
     case continueButton
     case chooseLanguage
     case profileSectionTitle
@@ -112,9 +108,9 @@ enum L10nKey {
     case visualStyleSolidDesc
     case clusterCalloutTitle
     case clusterAverageScore
-    case incorrectPassword
     case skipShowcase
     case signedSecurityFooter
+    case usernameProhibited
 }
 
 /// Obiect observabil care ține limba curentă și oferă traducerea pentru o cheie.
@@ -195,18 +191,6 @@ final class LocalizationManager: ObservableObject {
         case (.usernameTooShort, .romanian): return "Numele de utilizator trebuie să aibă între 3 și 20 de caractere"
         case (.usernameTooShort, .english): return "Username must be between 3 and 20 characters"
 
-        case (.passwordPlaceholder, .romanian): return "Parolă (min. 6 caractere)"
-        case (.passwordPlaceholder, .english): return "Password (min. 6 characters)"
-
-        case (.confirmPasswordPlaceholder, .romanian): return "Confirmă parola"
-        case (.confirmPasswordPlaceholder, .english): return "Confirm password"
-
-        case (.passwordTooShort, .romanian): return "Parola trebuie să aibă cel puțin 6 caractere"
-        case (.passwordTooShort, .english): return "Password must be at least 6 characters"
-
-        case (.passwordsDoNotMatch, .romanian): return "Parolele nu coincid"
-        case (.passwordsDoNotMatch, .english): return "Passwords do not match"
-
         case (.continueButton, .romanian): return "Continuă"
         case (.continueButton, .english): return "Continue"
 
@@ -276,14 +260,14 @@ final class LocalizationManager: ObservableObject {
         case (.clusterAverageScore, .romanian): return "Medie scor poluare"
         case (.clusterAverageScore, .english): return "Average pollution score"
 
-        case (.incorrectPassword, .romanian): return "Parolă incorectă pentru acest cont."
-        case (.incorrectPassword, .english): return "Incorrect password for this account."
-
         case (.skipShowcase, .romanian): return "Sari peste"
         case (.skipShowcase, .english): return "Skip"
 
         case (.signedSecurityFooter, .romanian): return "Securizat prin iCloud & semnat pe acest dispozitiv."
         case (.signedSecurityFooter, .english): return "Secured via iCloud & signed on this device."
+
+        case (.usernameProhibited, .romanian): return "Acest nume de utilizator nu este permis (referințe extremiste, totalitare sau comuniste). Alege alt nume."
+        case (.usernameProhibited, .english): return "This username is not allowed (extremist, totalitarian, or communist references). Choose another name."
         }
     }
 }

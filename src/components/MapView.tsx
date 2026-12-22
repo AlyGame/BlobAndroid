@@ -2,6 +2,7 @@ import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Navigation, X } from 'lucide-react';
 import { Glass, SegmentedControl } from 'glisse';
 import { copy, GREEN } from '../copy';
+import { sanitizePublicUsername } from '../services/cloudkit';
 import type { Language, MapFilter, Report, ThemeColors } from '../types';
 import { isIOSDevice, isNativeCapacitor } from '../utils/platform';
 import { getMapScore } from '../utils/mapScore';
@@ -359,7 +360,9 @@ export function MapView({
               {selectedReport.title}
             </div>
             <div className="truncate text-[12.5px]" style={{ color: colors.secondary }}>
-              {selectedReport.ownerUsername ? `@${selectedReport.ownerUsername} · ` : ''}
+              {sanitizePublicUsername(selectedReport.ownerUsername)
+                ? `@${sanitizePublicUsername(selectedReport.ownerUsername)} · `
+                : ''}
               {selectedReport.date}
               {selectedReport.status === 'cleaned' ? ` · ${t.cleanedStatus}` : ''}
             </div>

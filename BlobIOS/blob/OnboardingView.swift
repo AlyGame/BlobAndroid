@@ -68,6 +68,8 @@ struct OnboardingView: View {
         return (3...20).contains(trimmedUsername.count)
             && !trimmedUsername.contains(" ")
             && trimmedUsername == clean
+            && !trimmedUsername.isProhibitedUsername
+            && !clean.isProhibitedUsername
             && isUsernameAvailableState != false
     }
 
@@ -97,7 +99,9 @@ struct OnboardingView: View {
                 switch status {
                 case .available:
                     self.isUsernameAvailableState = true
-                    if self.errorMessage == self.localization.text(L10nKey.usernameTaken) {
+                    if self.errorMessage == self.localization.text(L10nKey.usernameTaken)
+                        || self.errorMessage == self.localization.text(L10nKey.usernameProhibited)
+                        || self.errorMessage == self.localization.text(L10nKey.usernameTooShort) {
                         self.errorMessage = nil
                     }
                 case .ownedByCurrentICloud(let displayName):
@@ -106,6 +110,10 @@ struct OnboardingView: View {
                         self.firstName = displayName
                     }
                     self.errorMessage = nil
+                case .prohibited:
+                    self.isUsernameAvailableState = false
+                    self.errorMessage = self.localization.text(L10nKey.usernameProhibited)
+                    UINotificationFeedbackGenerator().notificationOccurred(.error)
                 case .takenByOtherICloud:
                     self.isUsernameAvailableState = false
                     self.errorMessage = self.localization.text(L10nKey.usernameTaken)
@@ -576,6 +584,14 @@ struct OnboardingView: View {
             errorMessage = localization.text(L10nKey.firstNameTooShort)
             focusedField = .firstName
             UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            return
+        }
+
+        if trimmedUsername.isProhibitedUsername || trimmedUsername.sanitizedUsername.isProhibitedUsername {
+            isUsernameAvailableState = false
+            errorMessage = localization.text(L10nKey.usernameProhibited)
+            focusedField = .username
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
             return
         }
 

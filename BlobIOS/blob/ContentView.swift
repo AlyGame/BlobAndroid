@@ -1480,15 +1480,47 @@ enum LocalStore {
         }
     }
 
+    private static func sanitizeReports(_ reports: [EnvReport]) -> (reports: [EnvReport], changed: Bool) {
+        var changed = false
+        let sanitized = reports.map { r -> EnvReport in
+            let safeUser = r.username.safePublicUsername
+            if safeUser != r.username {
+                changed = true
+                return EnvReport(
+                    id: r.id,
+                    latitude: r.latitude,
+                    longitude: r.longitude,
+                    pollutionScore: r.pollutionScore,
+                    detectionResult: r.detectionResult,
+                    timeStamp: r.timeStamp,
+                    username: safeUser,
+                    pointsEarned: r.pointsEarned,
+                    frequencyTitle: r.frequencyTitle,
+                    frequencyDescription: r.frequencyDescription,
+                    imageFileName: r.imageFileName,
+                    detectedItems: r.detectedItems,
+                    cloudRecordName: r.cloudRecordName
+                )
+            }
+            return r
+        }
+        return (sanitized, changed)
+    }
+
     static func loadReports() -> [EnvReport] {
         guard let data = UserDefaults.standard.data(forKey: reportsKey),
               let decoded = try? JSONDecoder().decode([EnvReport].self, from: data)
         else { return [] }
-        return decoded
+        let result = sanitizeReports(decoded)
+        if result.changed {
+            saveReports(result.reports)
+        }
+        return result.reports
     }
 
     static func saveReports(_ reports: [EnvReport]) {
-        if let data = try? JSONEncoder().encode(reports) {
+        let cleaned = sanitizeReports(reports).reports
+        if let data = try? JSONEncoder().encode(cleaned) {
             UserDefaults.standard.set(data, forKey: reportsKey)
         }
     }
@@ -1831,6 +1863,50 @@ final class AppModel {
             self.friends = updatedFriends
             LocalStore.saveFriends(updatedFriends)
         }
+    }
+
+    @MainActor
+    func renameExistingUsername(to newUsernameRaw: String) async {
+        let oldClean = self.username.sanitizedUsername
+        let newClean = newUsernameRaw.sanitizedUsername
+        guard !newClean.isEmpty, !newClean.isProhibitedUsername else { return }
+
+        self.username = newClean
+        UserDefaults.standard.set(newClean, forKey: "username")
+        UserDefaults.standard.synchronize()
+
+        let oldAlias = oldClean.safePublicUsername
+        let updatedReports = self.reports.map { r -> EnvReport in
+            let rClean = r.username.sanitizedUsername
+            if rClean == oldClean || rClean == oldAlias {
+                return EnvReport(
+                    id: r.id,
+                    latitude: r.latitude,
+                    longitude: r.longitude,
+                    pollutionScore: r.pollutionScore,
+                    detectionResult: r.detectionResult,
+                    timeStamp: r.timeStamp,
+                    username: newClean,
+                    pointsEarned: r.pointsEarned,
+                    frequencyTitle: r.frequencyTitle,
+                    frequencyDescription: r.frequencyDescription,
+                    imageFileName: r.imageFileName,
+                    detectedItems: r.detectedItems,
+                    cloudRecordName: r.cloudRecordName
+                )
+            }
+            return r
+        }
+        self.reports = updatedReports
+        LocalStore.saveReports(updatedReports)
+
+        let display = self.firstName.trimmingCharacters(in: .whitespacesAndNewlines)
+        await CloudKitService.shared.renameProhibitedIdentity(
+            oldUsername: oldClean,
+            newUsername: newClean,
+            displayName: display.isEmpty ? newClean : display,
+            points: self.points
+        )
     }
 
     var showOnboardingCallback: (() -> Void)?
@@ -2704,7 +2780,7 @@ final class AppModel {
             pollutionScore: pollution,
             detectionResult: detectionResult,
             timeStamp: .now,
-            username: username.isEmpty ? "eu" : username,
+            username: username.isEmpty ? "eu" : username.safePublicUsername,
             pointsEarned: reward.points,
             frequencyTitle: reward.title,
             frequencyDescription: reward.description,
@@ -3985,11 +4061,12 @@ struct MapView: View {
 
     private func isOwnReport(_ report: EnvReport) -> Bool {
         let u = model.username.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let uSafe = model.username.safePublicUsername.lowercased()
         let rU = report.username.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if u.isEmpty {
             return rU == "eu" || rU.isEmpty
         }
-        return rU == u
+        return rU == u || (!uSafe.isEmpty && rU == uSafe)
     }
 
     // Clusterizare adaptivă optimizată — recalculată dinamic la schimbări de zoom
@@ -4418,7 +4495,7 @@ struct FriendPin: View {
                         .fill(Color(uiColor: .systemBackground))
                         .padding(2.5)
 
-                    Text(String(username.prefix(1)).uppercased())
+                    Text(String(username.safePublicUsername.prefix(1)).uppercased())
                         .font(.system(size: isSelected ? 15 : 13, weight: .black, design: .rounded))
                         .foregroundStyle(Color.green)
                 }
@@ -4452,13 +4529,13 @@ struct FriendCallout: View {
                     Circle()
                         .fill(LinearGradient(colors: [.green.opacity(0.2), .teal.opacity(0.2)], startPoint: .topLeading, endPoint: .bottomTrailing))
                         .frame(width: 44, height: 44)
-                    Text(String(friend.username.prefix(1)).uppercased())
+                    Text(String(friend.username.safePublicUsername.prefix(1)).uppercased())
                         .font(.system(size: 18, weight: .black, design: .rounded))
                         .foregroundStyle(Color.green)
                 }
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("@\(friend.username)")
+                    Text("@\(friend.username.safePublicUsername)")
                         .font(.headline.weight(.bold))
                         .foregroundStyle(.primary)
 
@@ -4601,8 +4678,9 @@ struct ReportCallout: View {
 
     private var isOwn: Bool {
         let u = currentUsername.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let uSafe = currentUsername.safePublicUsername.lowercased()
         let rU = report.username.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if !u.isEmpty && rU == u { return true }
+        if !u.isEmpty && (rU == u || (!uSafe.isEmpty && rU == uSafe)) { return true }
         if rU == "eu" || rU.isEmpty { return true }
         return false
     }
@@ -4686,7 +4764,8 @@ struct ReportCallout: View {
                         Image(systemName: isOwn ? "person.fill" : "person.circle.fill")
                             .font(.caption2)
                             .foregroundStyle(isOwn ? .green : .secondary)
-                        Text(isOwn ? (isEnglish ? "Your scan" : "Scanarea ta") : (report.username.isEmpty || report.username == "eu" ? (isEnglish ? "Community scan" : "Scanare comunitate") : "@\(report.username)"))
+                        let safeAuthor = report.username.safePublicUsername
+                        Text(isOwn ? (isEnglish ? "Your scan" : "Scanarea ta") : (safeAuthor.isEmpty || safeAuthor == "eu" ? (isEnglish ? "Community scan" : "Scanare comunitate") : "@\(safeAuthor)"))
                             .font(.caption2)
                             .foregroundStyle(isOwn ? .green : .secondary)
                             .fontWeight(isOwn ? .semibold : .regular)
@@ -4847,8 +4926,9 @@ struct ClusterCallout: View {
 
     private func isOwnReport(_ report: EnvReport) -> Bool {
         let u = currentUsername.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let uSafe = currentUsername.safePublicUsername.lowercased()
         let rU = report.username.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if !u.isEmpty && rU == u { return true }
+        if !u.isEmpty && (rU == u || (!uSafe.isEmpty && rU == uSafe)) { return true }
         if rU == "eu" || rU.isEmpty { return true }
         return false
     }
@@ -4946,7 +5026,8 @@ struct ClusterCallout: View {
 
                                 HStack(spacing: 4) {
                                     let own = isOwnReport(report)
-                                    Text(own ? (isEnglish ? "Your scan" : "Scanarea ta") : (report.username.isEmpty || report.username == "eu" ? (isEnglish ? "Community" : "Comunitate") : "@\(report.username)"))
+                                    let safeAuthor = report.username.safePublicUsername
+                                    Text(own ? (isEnglish ? "Your scan" : "Scanarea ta") : (safeAuthor.isEmpty || safeAuthor == "eu" ? (isEnglish ? "Community" : "Comunitate") : "@\(safeAuthor)"))
                                         .font(.caption2)
                                         .foregroundStyle(own ? .green : .secondary)
                                         .fontWeight(own ? .semibold : .regular)
@@ -5679,7 +5760,7 @@ struct FriendsView: View {
                                 .font(.title2)
                                 .foregroundStyle(.green)
                             VStack(alignment: .leading, spacing: 3) {
-                                Text("@\(friend.username)").font(.headline)
+                                Text("@\(friend.username.safePublicUsername)").font(.headline)
                                 if let location = model.friendLocations[friend.username.sanitizedUsername] {
                                     Text(isEnglish ? "Location shared · updated \(location.updatedAt?.formatted(date: .abbreviated, time: .shortened) ?? "recently")" : "Locație partajată · actualizată \(location.updatedAt?.formatted(date: .abbreviated, time: .shortened) ?? "recent")")
                                         .font(.caption)
@@ -8170,6 +8251,7 @@ struct ContentView: View {
     @State private var model = AppModel()
 
     @AppStorage("didFinishOnboarding") private var didFinishOnboarding = false
+    @AppStorage("username") private var storedUsername: String = ""
     @AppStorage("appTheme") private var storedTheme: String = AppTheme.system.rawValue
     @AppStorage("appLanguage") private var storedLanguage: String = "ro"
     @AppStorage("isAuthenticated") private var isAuthenticated: Bool = false
@@ -8183,16 +8265,30 @@ struct ContentView: View {
     }
 
     private var hasSavedAccount: Bool {
-        !(UserDefaults.standard.string(forKey: "username") ?? "").isEmpty
+        !storedUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var needsUsernameModeration: Bool {
+        didFinishOnboarding && !forceShowOnboarding && hasSavedAccount && storedUsername.isProhibitedUsername
     }
 
     private var showingMainContent: Bool {
-        didFinishOnboarding && !forceShowOnboarding && (isAuthenticated || hasSavedAccount)
+        didFinishOnboarding && !forceShowOnboarding && !needsUsernameModeration && (isAuthenticated || hasSavedAccount)
     }
 
     var body: some View {
         Group {
-            if showingMainContent {
+            if needsUsernameModeration {
+                ProhibitedUsernameGateView(
+                    currentUsername: storedUsername,
+                    isEnglish: isEnglish,
+                    onRename: { newName in
+                        await model.renameExistingUsername(to: newName)
+                        storedUsername = newName.sanitizedUsername
+                    }
+                )
+                .preferredColorScheme(AppTheme(rawValue: storedTheme)?.colorScheme)
+            } else if showingMainContent {
                 ZStack(alignment: .top) {
                     TabView(selection: $selectedTab) {
                         HomeView()
@@ -8325,6 +8421,24 @@ struct ContentView: View {
                             model.reloadUser()
                         }
                     }
+                }
+            }
+
+            let currentVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
+                + "-"
+                + (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "")
+            if lastSeenAppVersion != currentVersion {
+                lastSeenAppVersion = currentVersion
+            }
+
+            model.showOnboardingCallback = {
+                withAnimation(Eco.Motion.standard) {
+                    isAuthenticated = false
+                    forceShowOnboarding = true
+                }
+            }
+        }
+    }
 
     private func floatingTab(title: String, icon: String, tab: Tabs) -> some View {
         let isSelected = selectedTab == tab
@@ -8353,24 +8467,189 @@ struct ContentView: View {
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
+}
+
+private struct ProhibitedUsernameGateView: View {
+    let currentUsername: String
+    let isEnglish: Bool
+    let onRename: (String) async -> Void
+
+    @State private var newUsername: String = ""
+    @State private var isChecking: Bool = false
+    @State private var isAvailable: Bool? = nil
+    @State private var errorMessage: String? = nil
+    @State private var isSaving: Bool = false
+    @State private var checkTask: Task<Void, Never>? = nil
+
+    private var cleanNew: String { newUsername.sanitizedUsername }
+    private var isSyntaxValid: Bool {
+        cleanNew.count >= 3
+            && cleanNew.count <= 20
+            && !newUsername.contains(" ")
+            && cleanNew != currentUsername.sanitizedUsername
+            && !cleanNew.isProhibitedUsername
+            && !newUsername.isProhibitedUsername
+    }
+    private var canSubmit: Bool {
+        isSyntaxValid && isAvailable == true && !isChecking && !isSaving
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 22) {
+                Spacer()
+
+                ZStack {
+                    Circle()
+                        .fill(Color.red.opacity(0.14))
+                        .frame(width: 84, height: 84)
+                    Image(systemName: "exclamationmark.shield.fill")
+                        .font(.system(size: 38))
+                        .foregroundStyle(.red)
                 }
-            }
 
-            let currentVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
-                + "-"
-                + (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "")
-            if lastSeenAppVersion != currentVersion {
-                lastSeenAppVersion = currentVersion
-            }
+                VStack(spacing: 8) {
+                    Text(isEnglish ? "Choose a new username" : "Alege un nume de utilizator nou")
+                        .font(.title2.bold())
+                        .multilineTextAlignment(.center)
 
-            model.showOnboardingCallback = {
-                withAnimation(Eco.Motion.standard) {
-                    isAuthenticated = false
-                    forceShowOnboarding = true
+                    Text(
+                        isEnglish
+                        ? "Your existing username (@\(currentUsername.sanitizedUsername)) contains prohibited extremist, totalitarian, or communist terms. Please enter another name to continue."
+                        : "Numele de utilizator existent (@\(currentUsername.sanitizedUsername)) conține termeni nepermisi (totalitari, extremiști sau comuniste). Trebuie să scrii alt nume pentru a continua."
+                    )
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 12)
+                }
+
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Text(isEnglish ? "Blocked username" : "Nume actual blocat")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text("@\(currentUsername.sanitizedUsername)")
+                            .font(.subheadline.weight(.semibold))
+                            .strikethrough()
+                            .foregroundStyle(.red)
+                    }
+                    .padding(12)
+                    .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+
+                    HStack(spacing: 10) {
+                        Text("@")
+                            .font(.headline)
+                            .foregroundStyle(isAvailable == false ? .red : (canSubmit ? .green : .secondary))
+                        TextField(isEnglish ? "New username" : "Nume de utilizator nou", text: $newUsername)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .onChange(of: newUsername) { _, val in
+                                let sanitized = val.sanitizedUsername
+                                if val != sanitized { newUsername = sanitized }
+                                runCheck(sanitized)
+                            }
+                        if isChecking {
+                            ProgressView().controlSize(.small)
+                        } else if isSyntaxValid && isAvailable == true {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                        } else if isAvailable == false {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                        }
+                    }
+                    .padding(14)
+                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+
+                    if let errorMessage {
+                        Text(errorMessage)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.red)
+                    }
+
+                    Button {
+                        Task {
+                            isSaving = true
+                            await onRename(cleanNew)
+                            isSaving = false
+                        }
+                    } label: {
+                        HStack {
+                            if isSaving {
+                                ProgressView().tint(.white)
+                            } else {
+                                Text(isEnglish ? "Save new @username" : "Salvează noul @username")
+                                    .font(.headline)
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 50)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.green)
+                    .disabled(!canSubmit)
+
+                    Text(isEnglish ? "Your score and history remain safely preserved." : "Scorul, punctele și istoricul tău rămân păstrate în siguranță.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                }
+                .padding(18)
+                .background(Color(uiColor: .systemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
+
+                Spacer()
+            }
+            .padding(24)
+        }
+        .interactiveDismissDisabled()
+    }
+
+    private func runCheck(_ clean: String) {
+        checkTask?.cancel()
+        if clean.isProhibitedUsername {
+            isChecking = false
+            isAvailable = false
+            errorMessage = isEnglish
+                ? "This username is not allowed (extremist, totalitarian, or communist references). Choose another name."
+                : "Acest nume de utilizator nu este permis (referințe extremiste, totalitare sau comuniste). Alege alt nume."
+            return
+        }
+        guard clean.count >= 3 else {
+            isChecking = false
+            isAvailable = nil
+            errorMessage = nil
+            return
+        }
+        isChecking = true
+        checkTask = Task {
+            try? await Task.sleep(for: .milliseconds(220))
+            guard !Task.isCancelled else { return }
+            let status = await CloudKitService.shared.checkUsernameStatus(clean)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                isChecking = false
+                switch status {
+                case .available, .ownedByCurrentICloud:
+                    isAvailable = true
+                    errorMessage = nil
+                case .prohibited:
+                    isAvailable = false
+                    errorMessage = isEnglish
+                        ? "This username is not allowed (extremist, totalitarian, or communist references). Choose another name."
+                        : "Acest nume de utilizator nu este permis (referințe extremiste, totalitare sau comuniste). Alege alt nume."
+                case .takenByOtherICloud:
+                    isAvailable = false
+                    errorMessage = isEnglish
+                        ? "This username is already linked to another iCloud account."
+                        : "Acest username este deja asociat altui cont iCloud."
+                case .invalid, .reserved:
+                    isAvailable = false
+                    errorMessage = isEnglish
+                        ? "Username must be between 3 and 20 characters"
+                        : "Numele de utilizator trebuie să aibă între 3 și 20 de caractere"
                 }
             }
         }
-
     }
 }
 

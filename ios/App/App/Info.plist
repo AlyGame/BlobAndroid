@@ -76,5 +76,7 @@
 	<string>Blob lets you choose a profile picture.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Blob uses your location to place waste reports and center the community map.</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 </dict>
 </plist>

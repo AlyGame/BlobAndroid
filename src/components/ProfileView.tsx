@@ -12,6 +12,7 @@ import {
   User,
 } from 'lucide-react';
 import { copy, GREEN } from '../copy';
+import { sanitizePublicUsername } from '../services/cloudkit';
 import type { Appearance, Language, Report, ThemeColors } from '../types';
 import { ContrastHalfIcon, LeafFilledIcon, PinDiscIcon } from './BlobIcons';
 
@@ -185,7 +186,7 @@ export function ProfileView({
             className="mt-[2px] w-full truncate text-center text-[13.5px]"
             style={{ color: colors.secondary }}
           >
-            @{username || 'user'}
+            @{sanitizePublicUsername(username) || 'user'}
           </div>
         </div>
 

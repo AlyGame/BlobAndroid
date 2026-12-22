@@ -93,7 +93,12 @@ export function resolvePublicClientConfig({
   };
 
   const rawCkEnv = readPublicVar('VITE_CLOUDKIT_ENV').toLowerCase();
-  const cloudKitEnv = rawCkEnv === 'production' ? 'production' : 'development';
+  const cloudKitEnv =
+    rawCkEnv === 'production' || rawCkEnv === 'development'
+      ? rawCkEnv
+      : mode === 'production'
+        ? 'production'
+        : 'development';
 
   return {
     mapKitToken: readPublicVar('VITE_MAPKIT_TOKEN'),

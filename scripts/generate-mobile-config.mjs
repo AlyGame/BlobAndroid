@@ -42,7 +42,7 @@ fs.writeFileSync(outPath, content, 'utf8');
 
 const summary = [
   `mapKitToken=${config.mapKitToken ? 'configured' : 'absent (using MapLibre vector fallback)'}`,
-  `cloudKit=${config.cloudKitContainerId && config.cloudKitApiToken ? 'configured' : 'local-only'}`,
+  `cloudKit=${config.cloudKitContainerId && config.cloudKitApiToken ? `configured (${config.cloudKitEnv})` : `local-only (${config.cloudKitEnv})`}`,
   `apiBaseUrl=${config.apiBaseUrl ? config.apiBaseUrl : 'none (offline-first)'}`,
 ].join(' | ');
 

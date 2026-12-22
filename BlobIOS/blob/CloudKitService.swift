@@ -44,15 +44,28 @@ enum CloudKitError: LocalizedError {
 public extension String {
     /// Curăță și formatează username-ul: fără spații (înlocuite cu '_'), litere mici, permise doar [a-z0-9_.]
     var sanitizedUsername: String {
-        var trimmed = self.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        trimmed = trimmed.replacingOccurrences(of: " ", with: "_")
-        var cleaned = trimmed.filter { char in
-            char.isLetter || char.isNumber || char == "_" || char == "."
+        let folded = self
+            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: " ", with: "_")
+        var cleaned = folded.filter { char in
+            (char >= "a" && char <= "z") || (char >= "0" && char <= "9") || char == "_" || char == "."
         }
         while cleaned.contains("__") {
             cleaned = cleaned.replacingOccurrences(of: "__", with: "_")
         }
         return cleaned
+    }
+
+    /// Verifică dacă username-ul conține referințe extremiste, totalitare sau comuniste interzise.
+    var isProhibitedUsername: Bool {
+        CloudKitService.isProhibitedUsername(self)
+    }
+
+    /// Înlocuiește automat orice username interzis cu un identificator neutru determinist pentru hartă/rapoarte.
+    var safePublicUsername: String {
+        CloudKitService.safePublicUsername(self)
     }
 }
 
@@ -64,6 +77,7 @@ public enum UsernameStatus: Equatable, Sendable {
     case takenByOtherICloud
     case invalid
     case reserved
+    case prohibited
 }
 
 // MARK: - Hardware & Keychain Signed Device Identity
@@ -301,9 +315,28 @@ final class CloudKitService: ObservableObject {
     /// Save one report. Local-only → writes to UserDefaults cache only.
     @discardableResult
     func savePublicReport(_ report: EnvReport, imageURL: URL? = nil) async throws -> CKRecord? {
+        let safeUser = report.username.safePublicUsername
+        let sanitizedReport = safeUser == report.username
+            ? report
+            : EnvReport(
+                id: report.id,
+                latitude: report.latitude,
+                longitude: report.longitude,
+                pollutionScore: report.pollutionScore,
+                detectionResult: report.detectionResult,
+                timeStamp: report.timeStamp,
+                username: safeUser,
+                pointsEarned: report.pointsEarned,
+                frequencyTitle: report.frequencyTitle,
+                frequencyDescription: report.frequencyDescription,
+                imageFileName: report.imageFileName,
+                detectedItems: report.detectedItems,
+                cloudRecordName: report.cloudRecordName
+            )
+
         // Always update local cache
         var all = cachedReports()
-        all.insert(report, at: 0)
+        all.insert(sanitizedReport, at: 0)
         cacheReports(all)
 
         guard let publicDB, !isLocalOnly else {
@@ -311,15 +344,15 @@ final class CloudKitService: ObservableObject {
         }
 
         let record = CKRecord(recordType: "EnvReport")
-        record["latitude"]             = report.latitude             as CKRecordValue
-        record["longitude"]            = report.longitude            as CKRecordValue
-        record["pollutionScore"]       = report.pollutionScore       as CKRecordValue
-        record["detectionResult"]      = report.detectionResult      as CKRecordValue
-        record["timestamp"]            = report.timeStamp            as CKRecordValue
-        record["username"]             = report.username             as CKRecordValue
-        record["pointsEarned"]         = report.pointsEarned         as CKRecordValue
-        record["frequencyTitle"]       = report.frequencyTitle       as CKRecordValue
-        record["frequencyDescription"] = report.frequencyDescription as CKRecordValue
+        record["latitude"]             = sanitizedReport.latitude             as CKRecordValue
+        record["longitude"]            = sanitizedReport.longitude            as CKRecordValue
+        record["pollutionScore"]       = sanitizedReport.pollutionScore       as CKRecordValue
+        record["detectionResult"]      = sanitizedReport.detectionResult      as CKRecordValue
+        record["timestamp"]            = sanitizedReport.timeStamp            as CKRecordValue
+        record["username"]             = sanitizedReport.username             as CKRecordValue
+        record["pointsEarned"]         = sanitizedReport.pointsEarned         as CKRecordValue
+        record["frequencyTitle"]       = sanitizedReport.frequencyTitle       as CKRecordValue
+        record["frequencyDescription"] = sanitizedReport.frequencyDescription as CKRecordValue
 
         // Salvează poza ca CKAsset în CloudKit dacă există
         var fileToAttach = imageURL
@@ -384,9 +417,145 @@ final class CloudKitService: ObservableObject {
         }
     }
 
+    private static let prohibitedSubstrings: [String] = [
+        "hitler", "adolf", "adolph", "stalin", "lenin", "ceausescu", "mussolini",
+        "goebbels", "himmler", "goering", "heydrich", "eichmann", "mengele",
+        "antonescu", "codreanu", "maozedong", "polpot", "cheguevara", "karlmarx",
+        "kimjong", "pinochet", "gheorghiudej", "anapauker", "waffenss", "thirdreich",
+        "neonazi", "nazi", "fascist", "fascism", "comunist", "communist",
+        "comunism", "communism", "bolsevic", "bolshevik", "bolshevism", "gulag",
+        "holocaust", "svastika", "swastika", "gestapo", "fuhrer", "fuehrer",
+        "siegheil", "heilhitler", "totenkopf", "ironguard", "antisemit", "pogrom",
+        "kuklux", "komsomol", "utecist", "marxist", "marxism", "leninist",
+        "leninism", "stalinist", "stalinism", "trotsky", "trotki", "brezhnev",
+        "brejnev", "khrushchev", "hrusciov", "gorbachev", "gorbaciov", "securist",
+        "nkvd", "stasi", "nomenklatura", "proletkult", "1488"
+    ]
+
+    private static let prohibitedTokens: Set<String> = [
+        "mao", "marx", "engels", "kgb", "nkvd", "stasi", "urss", "ussr",
+        "cccp", "pcr", "utc", "ss", "nsdap", "reich", "kkk", "castro",
+        "dej", "che", "heil", "sieg", "duce", "ilduce", "1488", "hh88",
+        "ss88", "88hh"
+    ]
+
+    nonisolated private static func normalizeModerationText(_ raw: String) -> String {
+        raw
+            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+    }
+
+    nonisolated private static func shortBase36Hash(_ input: String) -> String {
+        var h: UInt32 = 2166136261
+        for byte in input.utf8 {
+            h ^= UInt32(byte)
+            h = h &* 16777619
+        }
+        let chars = Array("0123456789abcdefghijklmnopqrstuvwxyz")
+        var value = h
+        var result = ""
+        for _ in 0..<5 {
+            result = String(chars[Int(value % 36)]) + result
+            value /= 36
+        }
+        return result
+    }
+
+    nonisolated static func safePublicUsername(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let clean = trimmed.sanitizedUsername
+        if isProhibitedUsername(trimmed) || (!clean.isEmpty && isProhibitedUsername(clean)) {
+            let seed = clean.isEmpty ? normalizeModerationText(trimmed) : clean
+            return "eco_user_\(shortBase36Hash(seed))"
+        }
+        return clean.isEmpty ? trimmed : clean
+    }
+
+    nonisolated static func isProhibitedUsername(_ raw: String) -> Bool {
+        let normalized = normalizeModerationText(raw)
+        guard !normalized.isEmpty else { return false }
+
+        let compact = String(normalized.unicodeScalars.filter {
+            ($0.value >= 97 && $0.value <= 122) || ($0.value >= 48 && $0.value <= 57)
+        })
+        let compactLeet = compact
+            .replacingOccurrences(of: "0", with: "o")
+            .replacingOccurrences(of: "1", with: "i")
+            .replacingOccurrences(of: "3", with: "e")
+            .replacingOccurrences(of: "4", with: "a")
+            .replacingOccurrences(of: "5", with: "s")
+            .replacingOccurrences(of: "7", with: "t")
+
+        for term in prohibitedSubstrings {
+            if compact.contains(term) || compactLeet.contains(term) {
+                return true
+            }
+        }
+
+        let sepSet = CharacterSet(charactersIn: "._- ")
+        let sepTokens = normalized.components(separatedBy: sepSet).filter { !$0.isEmpty }
+        let alphaSet = CharacterSet(charactersIn: "._- 0123456789")
+        let alphaTokens = normalized.components(separatedBy: alphaSet).filter { !$0.isEmpty }
+
+        for tok in sepTokens + alphaTokens {
+            if prohibitedTokens.contains(tok) {
+                return true
+            }
+        }
+        return false
+    }
+
+    struct HardcodedExistingUser: Sendable {
+        let username: String
+        let displayName: String
+        let points: Int
+    }
+
+    /// Lista hardcodată a utilizatorilor existenți predefiniți.
+    /// Adaugă aici conturile existente pentru protecție la înregistrare și recuperare fără parolă.
+    nonisolated static let hardcodedExistingUsers: [HardcodedExistingUser] = [
+        HardcodedExistingUser(username: "alex_eco", displayName: "Alex", points: 40),
+        HardcodedExistingUser(username: "elena_m", displayName: "Elena M.", points: 35),
+        HardcodedExistingUser(username: "andrei_v", displayName: "Andrei V.", points: 30),
+        HardcodedExistingUser(username: "mara_eco", displayName: "Mara", points: 50),
+        HardcodedExistingUser(username: "radu_p", displayName: "Radu P.", points: 25),
+        HardcodedExistingUser(username: "ioana_c", displayName: "Ioana C.", points: 20)
+    ]
+
+    private static let retiredHardcodedKey = "blob_retired_hardcoded_usernames"
+
+    nonisolated static func isRetiredHardcodedUsername(_ username: String) -> Bool {
+        let clean = username.sanitizedUsername
+        guard !clean.isEmpty else { return false }
+        let retired = (UserDefaults.standard.stringArray(forKey: retiredHardcodedKey) ?? [])
+            .map { $0.sanitizedUsername }
+        return retired.contains(clean)
+    }
+
+    nonisolated static func markHardcodedUsernameRetired(_ username: String) {
+        let clean = username.sanitizedUsername
+        guard !clean.isEmpty else { return }
+        var retired = UserDefaults.standard.stringArray(forKey: retiredHardcodedKey) ?? []
+        if !retired.contains(where: { $0.sanitizedUsername == clean }) {
+            retired.append(clean)
+            UserDefaults.standard.set(retired, forKey: retiredHardcodedKey)
+        }
+    }
+
+    nonisolated static func findHardcodedExistingUser(_ raw: String) -> HardcodedExistingUser? {
+        let clean = raw.sanitizedUsername
+        guard !clean.isEmpty, !isRetiredHardcodedUsername(clean) else { return nil }
+        return hardcodedExistingUsers.first { $0.username.sanitizedUsername == clean }
+    }
+
     /// Verifică statusul de proprietate al unui username în raport cu contul curent de iCloud.
     func checkUsernameStatus(_ username: String) async -> UsernameStatus {
         let clean = username.sanitizedUsername
+        if Self.isProhibitedUsername(username) || Self.isProhibitedUsername(clean) {
+            return .prohibited
+        }
         guard !clean.isEmpty, !username.contains(" "), clean.count >= 3, clean.count <= 20 else {
             return .invalid
         }
@@ -394,9 +563,12 @@ final class CloudKitService: ObservableObject {
         let reserved = ["eu", "admin", "blob", "system", "support", "official", "moderator"]
         if reserved.contains(clean) { return .reserved }
 
+        let localUser = UserDefaults.standard.string(forKey: "username")?.sanitizedUsername
+        let isHardcodedTaken = Self.findHardcodedExistingUser(clean) != nil && localUser != clean
+
         guard let publicDB, !isLocalOnly, iCloudStatus == .available else {
-            // Mod local-only sau fără conexiune CloudKit activă: acceptă validarea locală
-            return .available
+            // Mod local-only sau fără conexiune CloudKit activă: protejează utilizatorii hardcodați
+            return isHardcodedTaken ? .takenByOtherICloud : .available
         }
 
         let currentICloudID = await fetchCurrentICloudUserRecordID()
@@ -424,11 +596,11 @@ final class CloudKitService: ObservableObject {
             // 3. Username deținut de alt cont iCloud: nu poate fi preluat de altcineva
             return .takenByOtherICloud
         } catch let error as CKError where error.code == .unknownItem {
-            // Username disponibil
-            return .available
+            // Username disponibil doar dacă nu aparține unui utilizator existent hardcodat
+            return isHardcodedTaken ? .takenByOtherICloud : .available
         } catch {
             print("⚠️ Nu s-a putut verifica unicitatea în CloudKit: \(error.localizedDescription)")
-            return .available
+            return isHardcodedTaken ? .takenByOtherICloud : .available
         }
     }
 
@@ -438,7 +610,7 @@ final class CloudKitService: ObservableObject {
         switch status {
         case .available, .ownedByCurrentICloud:
             return true
-        case .takenByOtherICloud, .invalid, .reserved:
+        case .takenByOtherICloud, .invalid, .reserved, .prohibited:
             return false
         }
     }
@@ -447,11 +619,10 @@ final class CloudKitService: ObservableObject {
     func registerUserIdentity(
         username: String,
         displayName: String,
-        passwordHash: String? = nil,
         referredBy: String? = nil
     ) async {
         let clean = username.sanitizedUsername
-        guard !clean.isEmpty else { return }
+        guard !clean.isEmpty, !Self.isProhibitedUsername(username), !Self.isProhibitedUsername(clean) else { return }
 
         // 1. Salvează local și în cache
         UserDefaults.standard.set(clean, forKey: "username")
@@ -494,8 +665,12 @@ final class CloudKitService: ObservableObject {
             } else {
                 record = CKRecord(recordType: "UserIdentity", recordID: recordID)
                 record["createdAt"] = Date() as CKRecordValue
+                record["score"] = LocalStore.loadPoints() as CKRecordValue
             }
 
+            if record["score"] == nil {
+                record["score"] = LocalStore.loadPoints() as CKRecordValue
+            }
             record["username"] = clean as CKRecordValue
             record["displayName"] = displayName as CKRecordValue
             if let currentICloudID {
@@ -514,6 +689,59 @@ final class CloudKitService: ObservableObject {
             print("☁️ Identitate @\(clean) semnată cu succes pe dispozitiv & iCloud.")
         } catch {
             print("⚠️ Salvare UserIdentity CloudKit opțională: \(error.localizedDescription)")
+        }
+    }
+
+    /// Înlocuiește un username vechi nepermis cu unul nou și curăță vechea identitate publică deținută de utilizator.
+    func renameProhibitedIdentity(
+        oldUsername: String,
+        newUsername: String,
+        displayName: String,
+        points: Int
+    ) async {
+        let oldClean = oldUsername.sanitizedUsername
+        let newClean = newUsername.sanitizedUsername
+        guard !newClean.isEmpty, !Self.isProhibitedUsername(newClean) else { return }
+
+        var registered = UserDefaults.standard.stringArray(forKey: "blob_registered_usernames") ?? []
+        registered.removeAll { $0.sanitizedUsername == oldClean }
+        if !registered.contains(newClean) {
+            registered.append(newClean)
+        }
+        UserDefaults.standard.set(registered, forKey: "blob_registered_usernames")
+        if !oldClean.isEmpty, oldClean != newClean {
+            Self.markHardcodedUsernameRetired(oldClean)
+        }
+
+        await registerUserIdentity(username: newClean, displayName: displayName)
+        await saveUserScore(username: newClean, points: points)
+
+        if !oldClean.isEmpty, oldClean != newClean, let publicDB, !isLocalOnly, iCloudStatus == .available {
+            let oldRecordID = CKRecord.ID(recordName: "user_\(oldClean)")
+            if let existing = try? await publicDB.record(for: oldRecordID) {
+                let currentICloudID = await fetchCurrentICloudUserRecordID()
+                let ownerID = existing["ownerICloudID"] as? String
+                if ownerID == nil || ownerID?.isEmpty == true || ownerID == currentICloudID {
+                    _ = try? await publicDB.deleteRecord(withID: oldRecordID)
+                }
+            }
+
+            // Înlocuiește automat și pe recordurile EnvReport proprii din CloudKit
+            let oldAlias = Self.safePublicUsername(oldClean)
+            let targets = Array(Set([oldClean, oldAlias].filter { !$0.isEmpty && $0 != newClean }))
+            for targetUser in targets {
+                let query = CKQuery(
+                    recordType: "EnvReport",
+                    predicate: NSPredicate(format: "username == %@", targetUser)
+                )
+                if let result = try? await publicDB.records(matching: query, resultsLimit: 100) {
+                    for (_, outcome) in result.matchResults {
+                        guard case .success(let record) = outcome else { continue }
+                        record["username"] = newClean as CKRecordValue
+                        _ = try? await publicDB.save(record)
+                    }
+                }
+            }
         }
     }
 
@@ -554,10 +782,17 @@ final class CloudKitService: ObservableObject {
         return nil
     }
 
-    /// Recuperează contul după reinstalare sau pe un dispozitiv nou.
-    func recoverAccount(username: String, passwordHash: String = "") async -> String? {
+    /// Recuperează contul după reinstalare sau pe un dispozitiv nou (inclusiv utilizatorii existenți hardcodați).
+    func recoverAccount(username: String) async -> String? {
         let clean = username.sanitizedUsername
         guard !clean.isEmpty else { return nil }
+
+        if let hardcoded = Self.findHardcodedExistingUser(clean) {
+            if LocalStore.loadPoints() < hardcoded.points {
+                LocalStore.savePoints(hardcoded.points)
+            }
+            return hardcoded.displayName
+        }
 
         let status = await checkUsernameStatus(clean)
         switch status {
@@ -570,24 +805,27 @@ final class CloudKitService: ObservableObject {
         }
     }
 
-    /// Migrare legacy
-    func backfillPasswordHashIfNeeded(username: String, passwordHash: String) async {
-        // Nu mai este necesar în noua arhitectură pe bază de semnătură de dispozitiv & iCloud
-    }
 
-
-    /// Returnează username-ul canonic numai dacă identitatea există în CloudKit.
+    /// Returnează username-ul canonic dacă identitatea există în CloudKit sau în lista hardcodată de utilizatori existenți.
     func findRegisteredUser(username: String) async throws -> String? {
         let clean = username.sanitizedUsername
-        guard !clean.isEmpty else { return nil }
-        guard let publicDB, !isLocalOnly, iCloudStatus == .available else {
+        guard !clean.isEmpty, !Self.isProhibitedUsername(clean) else { return nil }
+        if let publicDB, !isLocalOnly, iCloudStatus == .available {
+            let query = CKQuery(recordType: "UserIdentity", predicate: NSPredicate(format: "username == %@", clean))
+            let result = try await publicDB.records(matching: query, resultsLimit: 1)
+            if case .success(let record)? = result.matchResults.first?.1,
+               let canonical = record["username"] as? String {
+                let canonicalClean = canonical.sanitizedUsername
+                return Self.isProhibitedUsername(canonicalClean) ? nil : canonicalClean
+            }
+        }
+        if let hardcoded = Self.findHardcodedExistingUser(clean) {
+            return hardcoded.username.sanitizedUsername
+        }
+        if publicDB == nil || isLocalOnly || iCloudStatus != .available {
             throw CloudKitError.notAuthenticated
         }
-        let query = CKQuery(recordType: "UserIdentity", predicate: NSPredicate(format: "username == %@", clean))
-        let result = try await publicDB.records(matching: query, resultsLimit: 1)
-        guard case .success(let record)? = result.matchResults.first?.1,
-              let canonical = record["username"] as? String else { return nil }
-        return canonical.sanitizedUsername
+        return nil
     }
 
     /// Persistă relația la acceptare. Recordurile conțin doar perechea de username-uri curate fără spații.
@@ -783,7 +1021,7 @@ final class CloudKitService: ObservableObject {
     func seedDevelopmentSchemaIfNeeded() async {
         guard let publicDB, let privateDB, !isLocalOnly, iCloudStatus == .available else { return }
 
-        let hasSeededKey = "blob_cloudkit_dev_schema_seeded_v3"
+        let hasSeededKey = "blob_cloudkit_dev_schema_seeded_v4"
         #if !DEBUG
         if UserDefaults.standard.bool(forKey: hasSeededKey) { return }
         #endif
@@ -813,7 +1051,14 @@ final class CloudKitService: ObservableObject {
             let user = CKRecord(recordType: "UserIdentity", recordID: CKRecord.ID(recordName: "_seed_UserIdentity"))
             user["username"] = "seed_system" as CKRecordValue
             user["displayName"] = "Seed User" as CKRecordValue
+            user["ownerICloudID"] = "seed_icloud_id" as CKRecordValue
+            user["deviceUUID"] = "seed_device_uuid" as CKRecordValue
+            user["devicePublicKey"] = "seed_pubkey" as CKRecordValue
+            user["deviceSignature"] = "seed_sig" as CKRecordValue
+            user["recoveryCodeHash"] = "seed_hash" as CKRecordValue
+            user["score"] = 100 as CKRecordValue
             user["createdAt"] = Date() as CKRecordValue
+            user["updatedAt"] = Date() as CKRecordValue
             user["referredBy"] = "none" as CKRecordValue
             user["locationLatitude"] = 44.4268 as CKRecordValue
             user["locationLongitude"] = 26.1025 as CKRecordValue
@@ -848,16 +1093,57 @@ final class CloudKitService: ObservableObject {
             refEvent["pointsAwarded"] = 5 as CKRecordValue
             refEvent["timestamp"] = Date() as CKRecordValue
 
-            let publicSeeds = [env, user, friendConn, friendReq, friendEmoji, refEvent]
+            // 7. BusinessPartner (Public DB — Web/Portal/Rewards catalog)
+            let partner = CKRecord(recordType: "BusinessPartner", recordID: CKRecord.ID(recordName: "_seed_BusinessPartner"))
+            partner["partnerId"] = "seed_partner" as CKRecordValue
+            partner["businessName"] = "Seed Partner" as CKRecordValue
+            partner["email"] = "seed@blob.eco" as CKRecordValue
+            partner["category"] = "cafe" as CKRecordValue
+            partner["city"] = "Bucharest" as CKRecordValue
+            partner["status"] = "active" as CKRecordValue
+            partner["createdAtMs"] = Int64(1789000000000) as CKRecordValue
+
+            // 8. BusinessOffer (Public DB — Rewards catalog)
+            let offer = CKRecord(recordType: "BusinessOffer", recordID: CKRecord.ID(recordName: "_seed_BusinessOffer"))
+            offer["rewardId"] = "seed_offer" as CKRecordValue
+            offer["partnerId"] = "seed_partner" as CKRecordValue
+            offer["partnerName"] = "Seed Partner" as CKRecordValue
+            offer["title"] = "Seed Offer" as CKRecordValue
+            offer["description"] = "Seed Offer Description" as CKRecordValue
+            offer["imageUrl"] = "" as CKRecordValue
+            offer["pointsCost"] = 20 as CKRecordValue
+            offer["category"] = "eco" as CKRecordValue
+            offer["active"] = 1 as CKRecordValue
+            offer["stockLimit"] = 50 as CKRecordValue
+            offer["redemptionCount"] = 0 as CKRecordValue
+            offer["createdAtMs"] = Int64(1789000000000) as CKRecordValue
+            offer["updatedAtMs"] = Int64(1789000000000) as CKRecordValue
+
+            // 9. OfferRedemption (Public DB — Rewards vouchers)
+            let redemption = CKRecord(recordType: "OfferRedemption", recordID: CKRecord.ID(recordName: "_seed_OfferRedemption"))
+            redemption["redemptionId"] = "seed_redemption" as CKRecordValue
+            redemption["rewardId"] = "seed_offer" as CKRecordValue
+            redemption["rewardTitle"] = "Seed Offer" as CKRecordValue
+            redemption["partnerId"] = "seed_partner" as CKRecordValue
+            redemption["partnerName"] = "Seed Partner" as CKRecordValue
+            redemption["username"] = "seed_system" as CKRecordValue
+            redemption["pointsCost"] = 20 as CKRecordValue
+            redemption["code"] = "BLOB-SEED-01" as CKRecordValue
+            redemption["redeemedAtMs"] = Int64(1789000000000) as CKRecordValue
+
+            let publicSeeds = [env, user, friendConn, friendReq, friendEmoji, refEvent, partner, offer, redemption]
             _ = try? await publicDB.modifyRecords(saving: publicSeeds, deleting: [])
 
-            // 7. UserProfile (Private DB)
+            // 10. UserProfile (Private DB)
             let profile = CKRecord(recordType: "UserProfile", recordID: CKRecord.ID(recordName: "_seed_UserProfile"))
             profile["username"] = "seed_system" as CKRecordValue
+            profile["displayName"] = "Seed User" as CKRecordValue
             profile["points"] = 100 as CKRecordValue
+            profile["deviceUUID"] = "seed_device_uuid" as CKRecordValue
             profile["createdAt"] = Date() as CKRecordValue
+            profile["updatedAt"] = Date() as CKRecordValue
 
-            // 8. ScannedZone (Private DB)
+            // 11. ScannedZone (Private DB)
             let zone = CKRecord(recordType: "ScannedZone", recordID: CKRecord.ID(recordName: "_seed_ScannedZone"))
             zone["name"] = "Seed Zone" as CKRecordValue
             zone["pollutionScore"] = 50 as CKRecordValue
@@ -874,7 +1160,7 @@ final class CloudKitService: ObservableObject {
             _ = try? await privateDB.modifyRecords(saving: [], deleting: privIDs)
 
             UserDefaults.standard.set(true, forKey: hasSeededKey)
-            print("✅ Schema CloudKit completă (toate cele 8 Record Types cu câmpuri) a fost inițializată în Development!")
+            print("✅ Schema CloudKit completă (toate cele 11 Record Types cu câmpuri) a fost inițializată în Development!")
         } catch {
             print("⚠️ Notă inițializare schemă CloudKit: \(error.localizedDescription)")
         }
@@ -916,11 +1202,15 @@ final class CloudKitService: ObservableObject {
         if let (_, res) = result?.matchResults.first,
            case .success(let existing) = res {
             record = existing
+            if record["createdAt"] == nil {
+                record["createdAt"] = Date() as CKRecordValue
+            }
         } else {
             record = CKRecord(recordType: "UserProfile")
+            record["createdAt"] = Date() as CKRecordValue
         }
 
-        record["username"] = username as CKRecordValue
+        record["username"] = username.sanitizedUsername as CKRecordValue
         if let displayName = displayName, !displayName.isEmpty {
             record["displayName"] = displayName as CKRecordValue
         }
@@ -941,13 +1231,14 @@ final class CloudKitService: ObservableObject {
     /// Salvează scorul recalculat în baza de date CloudKit (UserProfile privat și UserIdentity public)
     func saveUserScore(username: String, points: Int) async {
         guard !isLocalOnly, iCloudStatus == .available else { return }
+        let clean = username.sanitizedUsername
+        guard !clean.isEmpty else { return }
 
         // 1. Salvare în baza de date privată (UserProfile)
-        try? await savePrivateProfile(username: username, points: points)
+        try? await savePrivateProfile(username: clean, points: points)
 
         // 2. Salvare în baza de date publică (UserIdentity)
-        let clean = username.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if !clean.isEmpty, let publicDB {
+        if let publicDB {
             let recordID = CKRecord.ID(recordName: "user_\(clean)")
             do {
                 let userRecord = try await publicDB.record(for: recordID)
@@ -1098,7 +1389,7 @@ final class CloudKitService: ObservableObject {
         let dicts = reports.map { r -> [String: Any] in
             ["lat": r.latitude, "lon": r.longitude,
              "score": r.pollutionScore, "result": r.detectionResult,
-             "ts": r.timeStamp.timeIntervalSince1970, "user": r.username]
+             "ts": r.timeStamp.timeIntervalSince1970, "user": r.username.safePublicUsername]
         }
         UserDefaults.standard.set(dicts, forKey: CacheKey.reports)
     }
@@ -1117,7 +1408,7 @@ final class CloudKitService: ObservableObject {
             return EnvReport(
                 latitude: lat, longitude: lon,
                 pollutionScore: score, detectionResult: result,
-                timeStamp: Date(timeIntervalSince1970: ts), username: user
+                timeStamp: Date(timeIntervalSince1970: ts), username: user.safePublicUsername
             )
         }
     }
@@ -1185,7 +1476,7 @@ extension EnvReport {
         self.init(
             latitude: lat, longitude: lon,
             pollutionScore: score, detectionResult: result,
-            timeStamp: ts, username: user,
+            timeStamp: ts, username: user.safePublicUsername,
             pointsEarned: points,
             frequencyTitle: fTitle,
             frequencyDescription: fDesc,
