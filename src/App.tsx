@@ -401,24 +401,30 @@ export default function App() {
 
   useEffect(() => {
     if (!isNativeIOS) return;
+    const modalOpen = Boolean(
+      activeSheet ||
+      cameraOpen ||
+      pendingCapture ||
+      dialog ||
+      hasOpenModal
+    );
+    const ready = !portalActive && cloudKitConfig.enabled && syncState === 'synced';
     window.dispatchEvent(
       new CustomEvent('blob-tab-sync', {
         detail: {
           tab,
           onboarded,
-          visible:
-            onboarded &&
-            !activeSheet &&
-            !cameraOpen &&
-            !pendingCapture &&
-            !dialog &&
-            !hasOpenModal,
+          modalOpen,
+          visible: ready && onboarded && !modalOpen,
           labels: [t.scan, t.map, t.rewardsTab, t.profileTab],
         },
       })
     );
   }, [
     isNativeIOS,
+    portalActive,
+    cloudKitConfig.enabled,
+    syncState,
     onboarded,
     tab,
     activeSheet,
