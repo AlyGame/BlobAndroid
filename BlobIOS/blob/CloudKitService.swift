@@ -698,7 +698,8 @@ final class CloudKitService: ObservableObject {
         return hardcodedExistingUsers.first { $0.username.sanitizedUsername == clean }
     }
 
-    /// Verifică mai întâi conținutul interzis, apoi spațiile/formatul strict ASCII și statusul de proprietate în CloudKit.
+    /// Verifică mai întâi conținutul interzis, apoi spațiile/formatul strict ASCII și statusul real în CloudKit.
+    /// Folosește lookup direct după recordName (`user_<username>`) și fallback pe query filtrat după `username`.
     /// Fail-closed: returnează `.error` ori de câte ori CloudKit este deconectat sau nu poate confirma disponibilitatea.
     func checkUsernameStatus(_ username: String) async -> UsernameStatus {
         if Self.isProhibitedUsername(username) {
@@ -712,15 +713,6 @@ final class CloudKitService: ObservableObject {
         if reserved.contains(username) { return .reserved }
 
         let localUser = UserDefaults.standard.string(forKey: "username")
-        if localUser == username {
-            return .ownedByCurrentICloud(displayName:
-                UserDefaults.standard.string(forKey: "firstName") ?? username)
-        }
-        let registered = UserDefaults.standard.stringArray(forKey: "blob_registered_usernames") ?? []
-        if registered.contains(username) {
-            return .ownedByCurrentICloud(displayName:
-                UserDefaults.standard.string(forKey: "firstName") ?? username)
-        }
         let isHardcodedTaken = Self.findHardcodedExistingUser(username) != nil && localUser != username
 
         guard let publicDB, !isLocalOnly, iCloudStatus == .available else {
@@ -730,22 +722,58 @@ final class CloudKitService: ObservableObject {
         let currentICloudID = await fetchCurrentICloudUserRecordID()
         let recordID = CKRecord.ID(recordName: "user_\(username)")
 
+        // 1. Direct lookup după recordName determinist (`user_<username>`) — recomandarea oficială Apple CloudKit.
         do {
             let record = try await publicDB.record(for: recordID)
             let ownerID = record["ownerICloudID"] as? String
             let displayName = record["displayName"] as? String ?? username
 
-            // 1. Verificăm dacă recordul aparține utilizatorului curent de iCloud
             if let currentICloudID, let ownerID, !ownerID.isEmpty, ownerID == currentICloudID {
                 return .ownedByCurrentICloud(displayName: displayName)
             }
-
-            // 2. Înregistrare existentă fără ownerICloudID nu mai poate fi revendicată automat din client
             return .takenByOtherICloud
         } catch let error as CKError where error.code == .unknownItem {
-            return isHardcodedTaken ? .takenByOtherICloud : .available
+            // Continuă cu query filtrat pe câmpul indexat `username` pentru recorduri legacy.
         } catch {
-            print("⚠️ Nu s-a putut verifica unicitatea în CloudKit: \(error.localizedDescription)")
+            print("⚠️ Nu s-a putut verifica unicitatea în CloudKit (lookup): \(error.localizedDescription)")
+            return .error(error.localizedDescription)
+        }
+
+        // 2. Query filtrat după câmpul indexat `username` (evită query fără predicat pe recordName).
+        do {
+            let query = CKQuery(
+                recordType: "UserIdentity",
+                predicate: NSPredicate(format: "username == %@", username)
+            )
+            let result = try await publicDB.records(matching: query, resultsLimit: 1)
+            if let (_, outcome) = result.matchResults.first {
+                switch outcome {
+                case .success(let record):
+                    let ownerID = record["ownerICloudID"] as? String
+                    let displayName = record["displayName"] as? String ?? username
+                    if let currentICloudID, let ownerID, !ownerID.isEmpty, ownerID == currentICloudID {
+                        return .ownedByCurrentICloud(displayName: displayName)
+                    }
+                    return .takenByOtherICloud
+                case .failure(let recordError):
+                    if let ckErr = recordError as? CKError, ckErr.code == .unknownItem {
+                        break
+                    }
+                    return .error(recordError.localizedDescription)
+                }
+            }
+            return isHardcodedTaken ? .takenByOtherICloud : .available
+        } catch let error as CKError where error.code == .unknownItem {
+            return isHardcodedTaken ? .takenByOtherICloud : .available
+        } catch let error as CKError where error.code == .invalidArguments {
+            // Schema nu are câmpul marcat queryable; lookup-ul direct a confirmat deja `unknownItem`.
+            let desc = error.localizedDescription.lowercased()
+            if desc.contains("queryable") {
+                return isHardcodedTaken ? .takenByOtherICloud : .available
+            }
+            return .error(error.localizedDescription)
+        } catch {
+            print("⚠️ Nu s-a putut verifica unicitatea în CloudKit (query): \(error.localizedDescription)")
             return .error(error.localizedDescription)
         }
     }

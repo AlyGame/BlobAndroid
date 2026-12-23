@@ -214,7 +214,7 @@ export async function fetchServerRewards(): Promise<Reward[]> {
     headers: { Accept: 'application/json' },
   });
   const data = await parseJsonSafe<{ rewards?: Reward[] }>(res);
-  if (!res.ok) throw new Error(data.error || 'Failed to load rewards.');
+  if (!res.ok) throw new ServerApiError(data.error || 'Failed to load rewards.', res.status);
   return Array.isArray(data.rewards) ? data.rewards : [];
 }
 
@@ -281,6 +281,97 @@ export async function syncServerRewardToCloudKit(rewardId: string): Promise<void
   const data = await parseJsonSafe<{ ok?: boolean; error?: string }>(res);
   if (!res.ok || !data.ok) {
     throw new Error(data.error || 'Failed to sync reward to CloudKit.');
+  }
+}
+
+export class ServerApiError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ServerApiError';
+    this.status = status;
+  }
+}
+
+function createRequestTimeoutSignal(ms: number): { signal: AbortSignal; cleanup: () => void } {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), ms);
+  return {
+    signal: controller.signal,
+    cleanup: () => window.clearTimeout(timer),
+  };
+}
+
+export async function saveReportViaServer(input: {
+  id: string;
+  recordName?: string;
+  lat: number;
+  lng: number;
+  score: number;
+  title: string;
+  place?: string;
+  category?: string;
+  timestamp: number;
+  username: string;
+  pointsEarned?: number;
+}): Promise<{ recordName: string; environment?: string }> {
+  const { signal, cleanup } = createRequestTimeoutSignal(15_000);
+  try {
+    const res = await fetch(apiUrl('/api/cloudkit/reports'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+      signal,
+    });
+    const data = await parseJsonSafe<{
+      ok?: boolean;
+      recordName?: string;
+      environment?: string;
+      error?: string;
+    }>(res);
+    if (!res.ok || !data.ok || !data.recordName) {
+      throw new ServerApiError(
+        data.error || 'Failed to save report via CloudKit server.',
+        res.status
+      );
+    }
+    return { recordName: data.recordName, environment: data.environment };
+  } finally {
+    cleanup();
+  }
+}
+
+export async function registerIdentityViaServer(input: {
+  username: string;
+  displayName: string;
+  deviceUUID: string;
+  deviceSignature: string;
+  createdAt?: number;
+}): Promise<{ recordName: string; environment?: string }> {
+  const { signal, cleanup } = createRequestTimeoutSignal(15_000);
+  try {
+    const res = await fetch(apiUrl('/api/cloudkit/identities'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+      signal,
+    });
+    const data = await parseJsonSafe<{
+      ok?: boolean;
+      recordName?: string;
+      environment?: string;
+      error?: string;
+    }>(res);
+    if (!res.ok || !data.ok || !data.recordName) {
+      throw new ServerApiError(
+        data.error || 'Failed to register username via CloudKit server.',
+        res.status
+      );
+    }
+    return { recordName: data.recordName, environment: data.environment };
+  } finally {
+    cleanup();
   }
 }
 

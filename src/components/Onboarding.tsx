@@ -21,7 +21,6 @@ import { useModalOverlay } from '../utils/modalOverlay';
 import {
   checkUsernameStatus,
   loadCloudKitConfig,
-  initializeCloudKitAuth,
   validateUsernameFormat,
   type UsernameStatus,
 } from '../services/cloudkit';
@@ -77,6 +76,7 @@ export function Onboarding({
   const [touchedSubmit, setTouchedSubmit] = useState(false);
   const [languageSheetOpen, setLanguageSheetOpen] = useState(false);
   const [usernameStatus, setUsernameStatus] = useState<UsernameStatus | 'checking' | 'idle'>('idle');
+  const [usernameRetryTick, setUsernameRetryTick] = useState(0);
   useModalOverlay(languageSheetOpen);
 
   const t = copy[language];
@@ -93,87 +93,59 @@ export function Onboarding({
     if (!validation.valid) {
       setUsernameStatus(
         validation.status === 'reserved'
-          ? { status: 'reserved' }
+          ? { status: 'reserved', reason: validation.reason }
           : { status: 'invalid', reason: validation.reason }
       );
       return;
     }
 
     let cancelled = false;
+    let activeController: AbortController | null = null;
     setUsernameStatus('checking');
+
     const timer = window.setTimeout(() => {
+      activeController = new AbortController();
       const cfg = loadCloudKitConfig();
-      checkUsernameStatus(cfg, username)
+      checkUsernameStatus(cfg, username, { signal: activeController.signal })
         .then((res) => {
           if (!cancelled) setUsernameStatus(res);
         })
-        .catch(() => {
-          // Fail closed on availability check errors
-          if (!cancelled) setUsernameStatus({ status: 'error' });
+        .catch((err) => {
+          if (cancelled || activeController?.signal.aborted) return;
+          setUsernameStatus({
+            status: 'error',
+            message: err instanceof Error ? err.message : undefined,
+          });
         });
     }, 350);
 
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
+      activeController?.abort();
     };
-  }, [username]);
+  }, [username, usernameRetryTick]);
 
+  // Retry automatically ONLY when recovering from a network/CloudKit error
   useEffect(() => {
-    const cfg = loadCloudKitConfig();
-    if (!cfg.enabled) return;
-
-    let stopped = false;
-    let running = false;
-
-    const reconnectAutomatically = async () => {
-      if (stopped || running || document.visibilityState === 'hidden') return;
-      running = true;
-      try {
-        setUsernameStatus((current) =>
-        typeof current === 'object' && current.status === 'error'
-          ? 'checking'
-          : current
-        );
-        const auth = await initializeCloudKitAuth(cfg);
-        if (auth.authenticated) {
-          if (username) {
-            const next = await checkUsernameStatus(cfg, username);
-            if (!stopped) setUsernameStatus(next);
-          }
-        } else if (!stopped) {
-          setUsernameStatus('checking');
+    const onOnline = () => {
+      setUsernameStatus((current) => {
+        if (typeof current === 'object' && current.status === 'error') {
+          setUsernameRetryTick((t) => t + 1);
         }
-      } catch {
-        if (!stopped) setUsernameStatus('checking');
-      } finally {
-        running = false;
-      }
+        return current;
+      });
     };
-
-    void reconnectAutomatically();
-    const interval = window.setInterval(reconnectAutomatically, 10_000);
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') void reconnectAutomatically();
-    };
-    window.addEventListener('online', reconnectAutomatically);
-    document.addEventListener('visibilitychange', onVisible);
-
-    return () => {
-      stopped = true;
-      window.clearInterval(interval);
-      window.removeEventListener('online', reconnectAutomatically);
-      document.removeEventListener('visibilitychange', onVisible);
-    };
-  }, [username]);
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, []);
 
   const isUsernameAvailable =
     usernameStatus !== 'idle' &&
     usernameStatus !== 'checking' &&
     (
       usernameStatus.status === 'available' ||
-      usernameStatus.status === 'ownedByCurrent' ||
-      (usernameStatus.status === 'takenByOther' && password.length >= 6)
+      usernameStatus.status === 'ownedByCurrent'
     );
   const isNameValid = cleanName.length >= 2;
   const isUsernameValid = formatCheck.valid && isUsernameAvailable;
@@ -213,15 +185,10 @@ export function Onboarding({
     if (usernameStatus !== 'idle' && usernameStatus !== 'checking') {
       if (usernameStatus.status === 'error') {
         return language === 'ro'
-          ? 'Contul poate fi creat local. CloudKit este doar o sincronizare opțională.'
-          : 'The account can be created locally. CloudKit is optional synchronization.';
+          ? 'Nu am putut verifica disponibilitatea în Apple CloudKit. Verifică conexiunea și încearcă din nou.'
+          : 'Could not verify availability in Apple CloudKit. Check your connection and try again.';
       }
       if (usernameStatus.status === 'takenByOther') {
-        if (password.length >= 6) {
-          return language === 'ro'
-            ? 'Cont găsit. Folosește parola contului pentru recuperare.'
-            : 'Existing account found. Use your account password to recover it.';
-        }
         return language === 'ro'
           ? 'Acest nume de utilizator este deja folosit.'
           : 'This username is already taken.';
@@ -450,11 +417,20 @@ export function Onboarding({
             </div>
 
             {activeInlineError && (
-              <>
-                <p className="mt-[10px] px-[8px] text-[12.5px] font-medium" style={{ color: IOS_RED }}>
+              <div className="mt-[10px] flex items-center justify-between gap-2 px-[8px]">
+                <p className="text-[12.5px] font-medium" style={{ color: IOS_RED }}>
                   {activeInlineError}
                 </p>
-              </>
+                {typeof usernameStatus === 'object' && usernameStatus.status === 'error' && (
+                  <button
+                    type="button"
+                    onClick={() => setUsernameRetryTick((tick) => tick + 1)}
+                    className="shrink-0 text-[12.5px] font-semibold text-[#30D158] active:opacity-70"
+                  >
+                    {language === 'ro' ? 'Reîncearcă' : 'Retry'}
+                  </button>
+                )}
+              </div>
             )}
           </div>
         </div>

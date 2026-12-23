@@ -15,5 +15,5 @@ export const GENERATED_MOBILE_CONFIG: GeneratedMobileConfig = {
   "cloudKitContainerId": "iCloud.com.sebastian.blob",
   "cloudKitApiToken": "26baa93aa05b190b3065e7636817d21459edb3328bd66c3ac870f8aa06a27fa6",
   "cloudKitEnv": "production",
-  "apiBaseUrl": ""
+  "apiBaseUrl": "https://blob-android.vercel.app"
 } as const;

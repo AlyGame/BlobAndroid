@@ -72,10 +72,14 @@ export function UsernameModerationView({
     }
 
     let cancelled = false;
+    let activeController: AbortController | null = null;
     setIsChecking(true);
     const timer = window.setTimeout(async () => {
+      activeController = new AbortController();
       try {
-        const res = await checkUsernameStatus(cloudKitConfig, newUsername);
+        const res = await checkUsernameStatus(cloudKitConfig, newUsername, {
+          signal: activeController.signal,
+        });
         if (cancelled) return;
         setIsChecking(false);
         switch (res.status) {
@@ -104,8 +108,8 @@ export function UsernameModerationView({
             setAvailable(false);
             setErrorMessage(
               language === 'ro'
-                ? 'Nu am putut verifica disponibilitatea. Încearcă din nou.'
-                : 'Could not verify availability. Please try again.'
+                ? 'Nu am putut verifica disponibilitatea în CloudKit. Încearcă din nou.'
+                : 'Could not verify availability in CloudKit. Please try again.'
             );
             break;
           case 'invalid':
@@ -118,20 +122,21 @@ export function UsernameModerationView({
             break;
         }
       } catch {
-        if (cancelled) return;
+        if (cancelled || activeController?.signal.aborted) return;
         setIsChecking(false);
         setAvailable(false);
         setErrorMessage(
           language === 'ro'
-            ? 'Nu am putut verifica disponibilitatea. Încearcă din nou.'
-            : 'Could not verify availability. Please try again.'
+            ? 'Nu am putut verifica disponibilitatea în CloudKit. Încearcă din nou.'
+            : 'Could not verify availability in CloudKit. Please try again.'
         );
       }
-    }, 220);
+    }, 280);
 
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
+      activeController?.abort();
     };
   }, [newUsername, cloudKitConfig, language]);
 

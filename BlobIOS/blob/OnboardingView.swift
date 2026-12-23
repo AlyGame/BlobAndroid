@@ -42,6 +42,7 @@ struct OnboardingView: View {
     @State private var isCheckingUsername: Bool = false
     @State private var isUsernameAvailableState: Bool? = nil
     @State private var usernameCheckTask: Task<Void, Never>? = nil
+    @State private var usernameCheckGeneration: Int = 0
 
     private enum Field: Hashable {
         case firstName
@@ -93,8 +94,47 @@ struct OnboardingView: View {
         }
     }
 
+    private func checkUsernameWithTimeout(name: String, seconds: Int = 8) async -> UsernameStatus {
+        final class ResumeOnce: @unchecked Sendable {
+            private let lock = NSLock()
+            private var resumed = false
+            private let continuation: CheckedContinuation<UsernameStatus, Never>
+
+            init(_ continuation: CheckedContinuation<UsernameStatus, Never>) {
+                self.continuation = continuation
+            }
+
+            func resume(_ value: UsernameStatus) {
+                lock.lock()
+                let shouldResume = !resumed
+                if shouldResume { resumed = true }
+                lock.unlock()
+                if shouldResume {
+                    continuation.resume(returning: value)
+                }
+            }
+        }
+
+        return await withCheckedContinuation { continuation in
+            let once = ResumeOnce(continuation)
+            let timeoutTask = Task {
+                try? await Task.sleep(for: .seconds(seconds))
+                once.resume(.error("CloudKit nu a răspuns la timp. Încearcă din nou."))
+            }
+
+            Task {
+                let status = await CloudKitService.shared.checkUsernameStatus(name)
+                timeoutTask.cancel()
+                once.resume(status)
+            }
+        }
+    }
+
     private func checkUsernameAvailability(_ name: String) {
         usernameCheckTask?.cancel()
+        usernameCheckGeneration += 1
+        let activeGeneration = usernameCheckGeneration
+
         guard !name.isEmpty else {
             isCheckingUsername = false
             isUsernameAvailableState = nil
@@ -130,29 +170,13 @@ struct OnboardingView: View {
         isCheckingUsername = true
         usernameCheckTask = Task {
             try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, activeGeneration == self.usernameCheckGeneration else { return }
 
-            let status = await withTaskGroup(
-                of: UsernameStatus.self,
-                returning: UsernameStatus.self
-            ) { group in
-                group.addTask {
-                    await CloudKitService.shared.checkUsernameStatus(name)
-                }
-                group.addTask {
-                    try? await Task.sleep(for: .seconds(8))
-                    return .error("CloudKit nu răspunde momentan. Verificarea se reîncearcă automat.")
-                }
-
-                if let first = await group.next() {
-                    group.cancelAll()
-                    return first
-                }
-                return .error("CloudKit nu răspunde momentan.")
-            }
-            guard !Task.isCancelled else { return }
+            let status = await checkUsernameWithTimeout(name: name, seconds: 8)
+            guard !Task.isCancelled, activeGeneration == self.usernameCheckGeneration else { return }
 
             await MainActor.run {
+                guard activeGeneration == self.usernameCheckGeneration else { return }
                 self.isCheckingUsername = false
                 switch status {
                 case .available:
@@ -278,7 +302,7 @@ struct OnboardingView: View {
             .foregroundStyle(Color(uiColor: .label))
             .tint(Color(uiColor: .systemGreen))
             .onChange(of: cloudKit.iCloudStatus) { _, status in
-                if status == .available, !username.isEmpty {
+                if status == .available, !username.isEmpty, isUsernameAvailableState != true {
                     checkUsernameAvailability(username)
                 }
             }
@@ -690,9 +714,11 @@ struct OnboardingView: View {
             return
         }
 
-        // Dacă username-ul e ocupat de alt cont iCloud
+        // Dacă username-ul e ocupat sau verificarea a eșuat
         if isUsernameAvailableState == false {
-            errorMessage = localization.text(L10nKey.usernameTaken)
+            if errorMessage == nil {
+                errorMessage = localization.text(L10nKey.usernameTaken)
+            }
             focusedField = .username
             UINotificationFeedbackGenerator().notificationOccurred(.error)
             return

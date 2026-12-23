@@ -23,10 +23,11 @@ const CLOUDKIT_ENV =
     : 'production';
 const CLOUDKIT_KEY_ID =
   (process.env.CLOUDKIT_KEY_ID || 'c251eaf84e0247efbb396ab0dadeac8b6570eede05cd9a539aeb8b104448e33e').trim();
-const CLOUDKIT_TEAM_ID =
-  (process.env.CLOUDKIT_TEAM_ID || 'P543AFL2T6').trim();
-const CLOUDKIT_PEM_PATH =
-  (process.env.CLOUDKIT_PEM_PATH || path.join(process.cwd(), 'eckey.pem')).trim();
+const CLOUDKIT_PEM_PATH = path.resolve(
+  (process.env.CLOUDKIT_PEM_PATH || path.join(process.cwd(), 'eckey.pem')).trim()
+);
+const CLOUDKIT_PRIVATE_KEY_ENV = (process.env.CLOUDKIT_PRIVATE_KEY || '').trim();
+void (process.env.CLOUDKIT_TEAM_ID || '');
 
 // Ephemeral fallback signing secret if unset (not persisted or placed in .env.example).
 const SESSION_SECRET_FILE = path.join(process.cwd(), '.data', '.session-secret');
@@ -207,88 +208,133 @@ function hmacSessionKey(token: string): string {
     .digest('hex');
 }
 
-function derSignatureToJose(derSignature: Buffer): Buffer {
-  let offset = 0;
-  if (derSignature[offset++] !== 0x30) throw new Error('Invalid EC signature');
-  let sequenceLength = derSignature[offset++];
-  if (sequenceLength & 0x80) {
-    const lengthBytes = sequenceLength & 0x7f;
-    sequenceLength = 0;
-    for (let i = 0; i < lengthBytes; i++) {
-      sequenceLength = (sequenceLength << 8) | derSignature[offset++];
-    }
+class CloudKitServerError extends Error {
+  status: number;
+  serverErrorCode?: string;
+
+  constructor(message: string, status = 502, serverErrorCode?: string) {
+    super(message);
+    this.name = 'CloudKitServerError';
+    this.status = status;
+    this.serverErrorCode = serverErrorCode;
   }
-  if (derSignature[offset++] !== 0x02) throw new Error('Invalid EC signature');
-  let rLength = derSignature[offset++];
-  if (rLength & 0x80) {
-    const lengthBytes = rLength & 0x7f;
-    rLength = 0;
-    for (let i = 0; i < lengthBytes; i++) rLength = (rLength << 8) | derSignature[offset++];
-  }
-  let r = derSignature.subarray(offset, offset + rLength);
-  offset += rLength;
-  if (derSignature[offset++] !== 0x02) throw new Error('Invalid EC signature');
-  let sLength = derSignature[offset++];
-  if (sLength & 0x80) {
-    const lengthBytes = sLength & 0x7f;
-    sLength = 0;
-    for (let i = 0; i < lengthBytes; i++) sLength = (sLength << 8) | derSignature[offset++];
-  }
-  let s = derSignature.subarray(offset, offset + sLength);
-  r = r.length > 32 ? r.subarray(r.length - 32) : Buffer.concat([Buffer.alloc(32 - r.length), r]);
-  s = s.length > 32 ? s.subarray(s.length - 32) : Buffer.concat([Buffer.alloc(32 - s.length), s]);
-  return Buffer.concat([r, s]);
 }
 
-function createCloudKitServerToken(): string {
-  const pem = fs.readFileSync(CLOUDKIT_PEM_PATH, 'utf8');
-  const now = Math.floor(Date.now() / 1000);
-  const base64Url = (value: string | Buffer) =>
-    Buffer.from(value).toString('base64url');
-  const header = base64Url(JSON.stringify({
-    alg: 'ES256',
-    kid: CLOUDKIT_KEY_ID,
-    typ: 'JWT',
-  }));
-  const payload = base64Url(JSON.stringify({
-    iss: CLOUDKIT_TEAM_ID,
-    iat: now,
-    exp: now + 1800,
-  }));
-  const signingInput = `${header}.${payload}`;
-  const signature = crypto.sign('sha256', Buffer.from(signingInput), pem);
-  return `${signingInput}.${base64Url(derSignatureToJose(signature))}`;
+function readCloudKitPrivateKeyPem(): string | null {
+  if (CLOUDKIT_PRIVATE_KEY_ENV) {
+    const normalized = CLOUDKIT_PRIVATE_KEY_ENV.includes('\\n')
+      ? CLOUDKIT_PRIVATE_KEY_ENV.replace(/\\n/g, '\n')
+      : CLOUDKIT_PRIVATE_KEY_ENV;
+    if (normalized.includes('BEGIN') && normalized.includes('PRIVATE KEY')) {
+      return normalized;
+    }
+  }
+  const resolvedRoot = path.resolve(process.cwd());
+  const isInsideWorkspace =
+    CLOUDKIT_PEM_PATH === path.join(resolvedRoot, 'eckey.pem') ||
+    CLOUDKIT_PEM_PATH.startsWith(resolvedRoot + path.sep) ||
+    Boolean(process.env.CLOUDKIT_PEM_PATH);
+  if (isInsideWorkspace && fs.existsSync(CLOUDKIT_PEM_PATH)) {
+    const filePem = fs.readFileSync(CLOUDKIT_PEM_PATH, 'utf8').trim();
+    if (filePem.includes('BEGIN') && filePem.includes('PRIVATE KEY')) {
+      return filePem;
+    }
+  }
+  return null;
 }
+
+function hasCloudKitPrivateKey(): boolean {
+  try {
+    return Boolean(readCloudKitPrivateKeyPem());
+  } catch {
+    return false;
+  }
+}
+
+function signCloudKitServerRequest(
+  subpath: string,
+  bodyString: string
+): { keyId: string; isoDate: string; signatureV1: string } {
+  const pem = readCloudKitPrivateKeyPem();
+  if (!pem) {
+    throw new CloudKitServerError(
+      'CloudKit server key PEM is missing. Set CLOUDKIT_PRIVATE_KEY or place eckey.pem on the server.',
+      503,
+      'KEY_MISSING'
+    );
+  }
+  if (!CLOUDKIT_KEY_ID) {
+    throw new CloudKitServerError(
+      'CLOUDKIT_KEY_ID is missing on the server.',
+      503,
+      'KEY_ID_MISSING'
+    );
+  }
+  const isoDate = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const bodyHashBase64 = crypto
+    .createHash('sha256')
+    .update(bodyString, 'utf8')
+    .digest('base64');
+  const message = `${isoDate}:${bodyHashBase64}:${subpath}`;
+  const signatureV1 = crypto
+    .sign('sha256', Buffer.from(message, 'utf8'), pem)
+    .toString('base64');
+  return {
+    keyId: CLOUDKIT_KEY_ID,
+    isoDate,
+    signatureV1,
+  };
+}
+
+type CloudKitJsonRecord = {
+  recordName?: string;
+  recordType?: string;
+  recordChangeTag?: string;
+  fields?: Record<string, { value: unknown; type?: string }>;
+  serverErrorCode?: string;
+  reason?: string;
+};
+
+type CloudKitJsonResponse = {
+  records?: CloudKitJsonRecord[];
+  serverErrorCode?: string;
+  reason?: string;
+  error?: string;
+};
 
 async function cloudKitRequest(
   pathname: string,
   body: unknown,
   environment: 'development' | 'production' = CLOUDKIT_ENV
-): Promise<unknown> {
-  const token = createCloudKitServerToken();
-  const url = `https://api.apple-cloudkit.com/database/1/${encodeURIComponent(CLOUDKIT_CONTAINER)}/${environment}/public/${pathname}`;
+): Promise<CloudKitJsonResponse> {
+  const subpath = `/database/1/${encodeURIComponent(CLOUDKIT_CONTAINER)}/${environment}/public/${pathname}`;
+  const bodyString = JSON.stringify(body ?? {});
+  const { keyId, isoDate, signatureV1 } = signCloudKitServerRequest(subpath, bodyString);
+  const url = `https://api.apple-cloudkit.com${subpath}`;
   const response = await fetch(url, {
     method: 'POST',
     headers: {
-      Authorization: `Bearer ${token}`,
-      'X-Apple-CloudKit-Request-KeyID': CLOUDKIT_KEY_ID,
+      'X-Apple-CloudKit-Request-KeyID': keyId,
+      'X-Apple-CloudKit-Request-ISO8601Date': isoDate,
+      'X-Apple-CloudKit-Request-SignatureV1': signatureV1,
       'Content-Type': 'application/json',
       Accept: 'application/json',
     },
-    body: JSON.stringify(body),
+    body: bodyString,
+    signal: AbortSignal.timeout(12_000),
   });
   const text = await response.text();
-  let data: unknown = {};
+  let data: CloudKitJsonResponse = {};
   try {
-    data = text ? JSON.parse(text) : {};
+    data = text ? (JSON.parse(text) as CloudKitJsonResponse) : {};
   } catch {
     data = { error: text };
   }
   if (!response.ok) {
-    throw new Error(
-      typeof data === 'object' && data && 'reason' in data
-        ? String((data as { reason?: unknown }).reason)
-        : `CloudKit request failed (${response.status})`
+    throw new CloudKitServerError(
+      data.reason || data.serverErrorCode || `CloudKit request failed (${response.status})`,
+      response.status === 409 ? 409 : 502,
+      data.serverErrorCode
     );
   }
   return data;
@@ -413,14 +459,14 @@ function getAuthenticatedSession(req: Request): SessionRecord | null {
   return record;
 }
 
-function checkRateLimit(key: string): boolean {
+function checkRateLimit(key: string, maxAttempts = RATE_LIMIT_MAX_ATTEMPTS): boolean {
   const now = Date.now();
   const entry = authAttempts.get(key);
   if (!entry || now > entry.resetAt) {
     authAttempts.set(key, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
     return true;
   }
-  if (entry.count >= RATE_LIMIT_MAX_ATTEMPTS) {
+  if (entry.count >= maxAttempts) {
     return false;
   }
   entry.count += 1;
@@ -861,28 +907,51 @@ async function startServer(): Promise<void> {
 
   app.use('/api', express.json({ limit: '2mb' }));
 
-  // Reject cross-origin state-changing API calls when Origin header is present and mismatched
+  // Allow explicit CORS + preflight for same-origin and Capacitor mobile WebViews
+  // (`https://localhost`, `capacitor://localhost`, `http://localhost:*`).
   app.use('/api', (req, res, next) => {
-    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
-      const origin = req.headers.origin;
-      const host = (req.headers['x-forwarded-host'] as string | undefined) || req.headers.host;
-      if (origin && host) {
-        try {
-          const originHost = new URL(origin).host;
-          const allowedHost = host.split(',')[0].trim();
-          const isLocalDev =
-            originHost.startsWith('localhost') ||
-            originHost.startsWith('127.0.0.1') ||
-            originHost === allowedHost;
-          if (!isLocalDev) {
-            res.status(403).json({ error: 'Cross-origin request blocked.' });
-            return;
-          }
-        } catch {
-          res.status(403).json({ error: 'Invalid origin header.' });
-          return;
-        }
+    const origin = req.headers.origin;
+    const host = (req.headers['x-forwarded-host'] as string | undefined) || req.headers.host;
+    let originAllowed = !origin;
+
+    if (origin && typeof origin === 'string') {
+      try {
+        const parsed = new URL(origin);
+        const originHost = parsed.host;
+        const allowedHost = host ? host.split(',')[0].trim() : '';
+        const isCapacitorOrLocal =
+          originHost === 'localhost' ||
+          originHost.startsWith('localhost:') ||
+          originHost === '127.0.0.1' ||
+          originHost.startsWith('127.0.0.1:');
+        const isSameHost =
+          (Boolean(allowedHost) && originHost === allowedHost) ||
+          originHost === 'blob-android.vercel.app';
+        originAllowed = isCapacitorOrLocal || isSameHost;
+      } catch {
+        originAllowed = false;
       }
+    }
+
+    if (origin && originAllowed) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type, Authorization, X-Blob-Owner-Token, X-Blob-Device-UUID'
+      );
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+    }
+
+    if (req.method === 'OPTIONS') {
+      res.status(originAllowed ? 204 : 403).end();
+      return;
+    }
+
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) && origin && !originAllowed) {
+      res.status(403).json({ error: 'Cross-origin request blocked.' });
+      return;
     }
     next();
   });
@@ -1197,10 +1266,10 @@ async function startServer(): Promise<void> {
   });
 
   app.get('/api/cloudkit/status', async (_req, res) => {
-    if (!fs.existsSync(CLOUDKIT_PEM_PATH)) {
-      res.status(500).json({
+    if (!hasCloudKitPrivateKey()) {
+      res.status(503).json({
         ok: false,
-        error: 'CloudKit server key PEM is missing.',
+        error: 'CloudKit server key PEM is missing. Set CLOUDKIT_PRIVATE_KEY or place eckey.pem on the server.',
       });
       return;
     }
@@ -1213,7 +1282,7 @@ async function startServer(): Promise<void> {
       try {
         await cloudKitRequest('records/query', {
           zoneID: { zoneName: '_defaultZone' },
-          query: { recordType: 'BlobReward' },
+          query: { recordType: 'EnvReport' },
           resultsLimit: 1,
         }, environment);
         res.json({ ok: true, container: CLOUDKIT_CONTAINER, environment });
@@ -1228,6 +1297,279 @@ async function startServer(): Promise<void> {
     });
   });
 
+  app.post('/api/cloudkit/reports', async (req, res) => {
+    const rateKey = `ck-report:${req.ip}`;
+    if (!checkRateLimit(rateKey, 60)) {
+      res.status(429).json({ ok: false, error: 'Too many report submissions. Please wait and try again.' });
+      return;
+    }
+
+    if (!hasCloudKitPrivateKey()) {
+      res.status(503).json({
+        ok: false,
+        error: 'CloudKit server key PEM is missing. Set CLOUDKIT_PRIVATE_KEY or place eckey.pem on the server.',
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as Record<string, unknown>;
+    const lat = Number(body.lat);
+    const lng = Number(body.lng);
+    const rawScore = Number(body.score);
+    const rawPoints = Number(body.pointsEarned ?? 0);
+    const rawTs = Number(body.timestamp ?? Date.now());
+    const title = typeof body.title === 'string' ? body.title.trim().slice(0, 120) : '';
+    const place = typeof body.place === 'string' ? body.place.trim().slice(0, 160) : '';
+    const category = typeof body.category === 'string' ? body.category.trim().slice(0, 60) : 'clean';
+
+    if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
+      res.status(400).json({ ok: false, error: 'Invalid coordinates.' });
+      return;
+    }
+    if (!Number.isFinite(rawScore) || !title) {
+      res.status(400).json({ ok: false, error: 'Invalid report payload.' });
+      return;
+    }
+
+    const rawUsername = typeof body.username === 'string' ? body.username.trim() : '';
+    let username = 'blob';
+    if (rawUsername) {
+      const lower = rawUsername.toLowerCase();
+      if (lower === 'blob') {
+        username = 'blob';
+      } else {
+        const validation = validateUsernameStrict(lower);
+        if (!validation.ok && validation.reason === 'prohibited') {
+          res.status(400).json({ ok: false, error: 'Username is not allowed.' });
+          return;
+        }
+        username = validation.ok ? validation.username : lower.replace(/[^a-z0-9_.]/g, '').slice(0, 20) || 'blob';
+      }
+    }
+
+    const safeRecordIdRaw =
+      typeof body.recordName === 'string' && body.recordName.trim()
+        ? body.recordName.trim()
+        : typeof body.id === 'string' && body.id.trim()
+          ? `report_${body.id.trim()}`
+          : `report_${crypto.randomUUID()}`;
+    const recordName = /^[A-Za-z0-9_.-]{3,128}$/.test(safeRecordIdRaw)
+      ? safeRecordIdRaw
+      : `report_${crypto.randomUUID()}`;
+
+    const score = Math.max(0, Math.min(10, Math.round(rawScore)));
+    const pointsEarned = Number.isFinite(rawPoints) ? Math.max(0, Math.min(26, Math.round(rawPoints))) : 0;
+    const timestamp = Number.isFinite(rawTs) && rawTs > 1_500_000_000_000 && rawTs < Date.now() + 86_400_000
+      ? Math.round(rawTs)
+      : Date.now();
+
+    // Exact 9 fields verified in CloudKit production `EnvReport` schema.
+    const fields: Record<string, { value: string | number }> = {
+      latitude: { value: lat },
+      longitude: { value: lng },
+      pollutionScore: { value: score },
+      detectionResult: { value: title },
+      timestamp: { value: timestamp },
+      username: { value: username },
+      pointsEarned: { value: pointsEarned },
+      frequencyTitle: { value: category || 'clean' },
+      frequencyDescription: { value: place || title },
+    };
+
+    try {
+      const result = await cloudKitRequest('records/modify', {
+        zoneID: { zoneName: '_defaultZone' },
+        operations: [
+          {
+            operationType: 'forceUpdate',
+            record: {
+              recordName,
+              recordType: 'EnvReport',
+              fields,
+            },
+          },
+        ],
+      });
+      const saved = result.records?.[0];
+      if (!saved || saved.serverErrorCode) {
+        res.status(502).json({
+          ok: false,
+          error: saved?.reason || saved?.serverErrorCode || 'CloudKit rejected the report.',
+        });
+        return;
+      }
+      res.status(201).json({
+        ok: true,
+        recordName: saved.recordName || recordName,
+        environment: CLOUDKIT_ENV,
+      });
+    } catch (error) {
+      const status = error instanceof CloudKitServerError ? error.status : 502;
+      res.status(status).json({
+        ok: false,
+        error: error instanceof Error ? error.message : 'CloudKit report save failed.',
+      });
+    }
+  });
+
+  app.post('/api/cloudkit/identities', async (req, res) => {
+    const rateKey = `ck-identity:${req.ip}`;
+    if (!checkRateLimit(rateKey, 20)) {
+      res.status(429).json({ ok: false, error: 'Too many requests. Please wait and try again.' });
+      return;
+    }
+
+    if (!hasCloudKitPrivateKey()) {
+      res.status(503).json({
+        ok: false,
+        error: 'CloudKit server key PEM is missing. Set CLOUDKIT_PRIVATE_KEY or place eckey.pem on the server.',
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as Record<string, unknown>;
+    const validation = validateUsernameStrict(body.username);
+    if (!validation.ok) {
+      res.status(400).json({
+        ok: false,
+        status: validation.status,
+        error: 'Username does not meet format requirements.',
+      });
+      return;
+    }
+
+    const clean = validation.username;
+    const displayName =
+      typeof body.displayName === 'string' && body.displayName.trim()
+        ? body.displayName.trim().slice(0, 48)
+        : clean;
+    const deviceUUID =
+      typeof body.deviceUUID === 'string' && body.deviceUUID.trim().length >= 8 && body.deviceUUID.trim().length <= 128
+        ? body.deviceUUID.trim()
+        : '';
+    if (!deviceUUID) {
+      res.status(400).json({ ok: false, error: 'Missing valid device identifier.' });
+      return;
+    }
+    const deviceSignature =
+      typeof body.deviceSignature === 'string'
+        ? body.deviceSignature.trim().slice(0, 128)
+        : sha256Hex(`${clean}:${deviceUUID}`);
+    const recordName = `user_${clean}`;
+    const now = Date.now();
+
+    try {
+      const lookupRes = await cloudKitRequest('records/lookup', {
+        zoneID: { zoneName: '_defaultZone' },
+        records: [{ recordName }],
+      });
+      let existing = lookupRes.records?.[0];
+      if (existing?.serverErrorCode === 'NOT_FOUND') {
+        existing = undefined;
+      } else if (existing?.serverErrorCode) {
+        res.status(502).json({ ok: false, error: existing.reason || existing.serverErrorCode });
+        return;
+      }
+
+      if (!existing) {
+        const queryRes = await cloudKitRequest('records/query', {
+          zoneID: { zoneName: '_defaultZone' },
+          query: {
+            recordType: 'UserIdentity',
+            filterBy: [
+              {
+                fieldName: 'username',
+                comparator: 'EQUALS',
+                fieldValue: { value: clean },
+              },
+            ],
+          },
+          resultsLimit: 1,
+        });
+        const matched = queryRes.records?.[0];
+        if (matched && !matched.serverErrorCode) {
+          existing = matched;
+        }
+      }
+
+      if (existing) {
+        const existingOwner = String(existing.fields?.deviceUUID?.value || '');
+        if (existingOwner !== deviceUUID) {
+          res.status(409).json({
+            ok: false,
+            status: 'takenByOther',
+            error: 'Acest nume de utilizator este deja folosit.',
+          });
+          return;
+        }
+      }
+
+      const rawCreatedAt = Number(body.createdAt ?? now);
+      const createdAt = Number.isFinite(rawCreatedAt) && rawCreatedAt > 1_500_000_000_000
+        ? Math.round(rawCreatedAt)
+        : now;
+
+      const fields: Record<string, { value: string | number }> = {
+        username: { value: clean },
+        displayName: { value: displayName },
+        deviceUUID: { value: deviceUUID },
+        devicePublicKey: { value: deviceUUID },
+        deviceSignature: { value: deviceSignature },
+        score: { value: Number(existing?.fields?.score?.value ?? 0) },
+        createdAt: { value: Number(existing?.fields?.createdAt?.value ?? createdAt) },
+        updatedAt: { value: now },
+      };
+
+      const modifyRes = await cloudKitRequest('records/modify', {
+        zoneID: { zoneName: '_defaultZone' },
+        operations: [
+          {
+            operationType: existing ? 'update' : 'create',
+            record: {
+              recordName: existing?.recordName || recordName,
+              recordType: 'UserIdentity',
+              ...(existing?.recordChangeTag ? { recordChangeTag: existing.recordChangeTag } : {}),
+              fields,
+            },
+          },
+        ],
+      });
+
+      const saved = modifyRes.records?.[0];
+      if (!saved || saved.serverErrorCode) {
+        if (
+          saved?.serverErrorCode === 'CONFLICT' ||
+          saved?.serverErrorCode === 'SERVER_RECORD_CHANGED' ||
+          saved?.serverErrorCode === 'RECORD_ALREADY_EXISTS'
+        ) {
+          res.status(409).json({
+            ok: false,
+            status: 'takenByOther',
+            error: 'Acest nume de utilizator este deja folosit.',
+          });
+          return;
+        }
+        res.status(502).json({
+          ok: false,
+          error: saved?.reason || saved?.serverErrorCode || 'CloudKit rejected the user identity.',
+        });
+        return;
+      }
+
+      res.status(existing ? 200 : 201).json({
+        ok: true,
+        recordName: saved.recordName || recordName,
+        environment: CLOUDKIT_ENV,
+      });
+    } catch (error) {
+      const status = error instanceof CloudKitServerError ? error.status : 502;
+      res.status(status).json({
+        ok: false,
+        error: error instanceof Error ? error.message : 'CloudKit identity save failed.',
+      });
+    }
+  });
+
   app.post('/api/cloudkit/rewards/:id', requireAuth, async (req: AuthedRequest, res) => {
     const session = req.authSession!;
     const reward = store.rewards.find((item) => {
@@ -1239,30 +1581,34 @@ async function startServer(): Promise<void> {
       return;
     }
     try {
-      const result = await cloudKitRequest('records/save', {
+      const result = await cloudKitRequest('records/modify', {
         zoneID: { zoneName: '_defaultZone' },
-        records: [
+        operations: [
           {
-            recordName: `reward_${reward.id}`,
-            recordType: 'BlobReward',
-            fields: {
-              rewardId: { value: reward.id },
-              partnerId: { value: reward.partnerId },
-              partnerName: { value: reward.partnerName },
-              title: { value: reward.title },
-              description: { value: reward.description },
-              pointsCost: { value: reward.pointsCost },
-              category: { value: reward.category },
-              active: { value: reward.active ? 1 : 0 },
-              redemptionCount: { value: reward.redemptionCount },
-              createdAtMs: { value: reward.createdAt },
+            operationType: 'forceUpdate',
+            record: {
+              recordName: `reward_${reward.id}`,
+              recordType: 'BlobReward',
+              fields: {
+                rewardId: { value: reward.id },
+                partnerId: { value: reward.partnerId },
+                partnerName: { value: reward.partnerName },
+                title: { value: reward.title },
+                description: { value: reward.description },
+                pointsCost: { value: reward.pointsCost },
+                category: { value: reward.category },
+                active: { value: reward.active ? 1 : 0 },
+                redemptionCount: { value: reward.redemptionCount },
+                createdAtMs: { value: reward.createdAt },
+              },
             },
           },
         ],
       });
       res.json({ ok: true, result });
     } catch (error) {
-      res.status(502).json({
+      const status = error instanceof CloudKitServerError ? error.status : 502;
+      res.status(status).json({
         ok: false,
         error: error instanceof Error ? error.message : 'CloudKit save failed.',
       });

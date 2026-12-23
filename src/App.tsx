@@ -64,6 +64,7 @@ import {
   fetchAdminPartners,
   fetchCurrentPortalSession,
   fetchServerRewards,
+  isBackendApiAvailable,
   logoutPortalSession,
   updateAdminPartnerStatus,
   updateServerReward,
@@ -185,7 +186,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!portalActive || portalSession) return;
+    if (!isBackendApiAvailable() || !portalActive || portalSession) return;
     void fetchCurrentPortalSession()
       .then((session) => {
         if (session) setPortalSession(session);
@@ -257,9 +258,12 @@ export default function App() {
   }, [language]);
 
   // Sync community reports & partner rewards from Apple CloudKit JS when configured.
-  // The user app remains blocked whenever CloudKit is disabled or unreachable.
+  // Poll internal backend rewards only when a backend API is available (Web or explicit apiBaseUrl).
+  // Standalone Android and iOS builds run independently via direct Apple CloudKit without any internal backend.
   useEffect(() => {
+    if (!isBackendApiAvailable()) return;
     let cancelled = false;
+    let interval: number | null = null;
     const loadServerRewards = () => {
       void fetchServerRewards()
         .then((serverRewards) => {
@@ -276,13 +280,18 @@ export default function App() {
             return next;
           });
         })
-        .catch(() => {});
+        .catch((err) => {
+          if (err && typeof err === 'object' && 'status' in err && (err as { status?: number }).status === 404 && interval !== null) {
+            window.clearInterval(interval);
+            interval = null;
+          }
+        });
     };
     loadServerRewards();
-    const interval = window.setInterval(loadServerRewards, 5000);
+    interval = window.setInterval(loadServerRewards, 5000);
     return () => {
       cancelled = true;
-      window.clearInterval(interval);
+      if (interval !== null) window.clearInterval(interval);
     };
   }, [cloudKitRetryTick]);
 
@@ -337,17 +346,15 @@ export default function App() {
     const reconnectAutomatically = async () => {
       if (stopped || running || document.visibilityState === 'hidden') return;
       running = true;
-      setSyncState((current) => current === 'synced' ? current : 'connecting');
       try {
         const auth = await initializeCloudKitAuth(cloudKitConfig);
         if (!auth.authenticated) {
-          setSyncState('connecting');
           return;
         }
         await testCloudKitConnection(cloudKitConfig);
         setCloudKitRetryTick((tick) => tick + 1);
       } catch {
-        setSyncState('error');
+        // Keep current public sync state when optional interactive auth fails.
       } finally {
         running = false;
       }

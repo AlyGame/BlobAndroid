@@ -10,7 +10,23 @@ const mode =
 
 const resetOnly = process.argv.includes('--reset');
 
-const config = resetOnly
+const outPath = path.join(process.cwd(), 'src', 'config', 'generatedMobileConfig.ts');
+fs.mkdirSync(path.dirname(outPath), { recursive: true });
+
+function readExistingGeneratedConfig() {
+  if (!fs.existsSync(outPath)) return null;
+  try {
+    const raw = fs.readFileSync(outPath, 'utf8');
+    const match = raw.match(/export const GENERATED_MOBILE_CONFIG: GeneratedMobileConfig = (\{[\s\S]*?\}) as const;/);
+    if (!match) return null;
+    return JSON.parse(match[1]);
+  } catch {
+    return null;
+  }
+}
+
+const existingConfig = resetOnly ? null : readExistingGeneratedConfig();
+const resolvedConfig = resetOnly
   ? {
       mapKitToken: '',
       cloudKitContainerId: '',
@@ -20,8 +36,17 @@ const config = resetOnly
     }
   : resolvePublicClientConfig({ rootDir: process.cwd(), mode });
 
-const outPath = path.join(process.cwd(), 'src', 'config', 'generatedMobileConfig.ts');
-fs.mkdirSync(path.dirname(outPath), { recursive: true });
+const config = existingConfig
+  ? {
+      mapKitToken: resolvedConfig.mapKitToken || existingConfig.mapKitToken || '',
+      cloudKitContainerId: resolvedConfig.cloudKitContainerId || existingConfig.cloudKitContainerId || '',
+      cloudKitApiToken: resolvedConfig.cloudKitApiToken || existingConfig.cloudKitApiToken || '',
+      cloudKitEnv: resolvedConfig.cloudKitApiToken
+        ? resolvedConfig.cloudKitEnv
+        : existingConfig.cloudKitEnv || resolvedConfig.cloudKitEnv,
+      apiBaseUrl: resolvedConfig.apiBaseUrl || existingConfig.apiBaseUrl || '',
+    }
+  : resolvedConfig;
 
 const content = `// Auto-generated at compile time by scripts/generate-mobile-config.mjs.
 // Contains ONLY public client-safe configuration (never private keys or server secrets).
