@@ -61,6 +61,11 @@ export default async function handler(
     typeof body.deviceSignature === 'string' && body.deviceSignature.trim()
       ? body.deviceSignature.trim().slice(0, 128)
       : sha256Hex(`${clean}:${deviceUUID}`);
+  const passwordHash =
+    typeof body.passwordHash === 'string' &&
+    body.passwordHash.startsWith('pbkdf2-sha256$210000$')
+      ? body.passwordHash.slice(0, 256)
+      : '';
   const recordName = `user_${clean}`;
   const now = Date.now();
 
@@ -122,6 +127,7 @@ export default async function handler(
       deviceUUID: { value: deviceUUID },
       devicePublicKey: { value: deviceUUID },
       deviceSignature: { value: deviceSignature },
+      ...(passwordHash ? { passwordHash: { value: passwordHash } } : {}),
       score: { value: Number(existing?.fields?.score?.value ?? 0) },
       createdAt: { value: Number(existing?.fields?.createdAt?.value ?? createdAt) },
       updatedAt: { value: now },

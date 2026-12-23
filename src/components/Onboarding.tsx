@@ -147,10 +147,14 @@ export function Onboarding({
       usernameStatus.status === 'available' ||
       usernameStatus.status === 'ownedByCurrent'
     );
-  const isNameValid = cleanName.length >= 2;
-  const isUsernameValid = formatCheck.valid && isUsernameAvailable;
+  const isLoginMode =
+    typeof usernameStatus === 'object' && usernameStatus.status === 'takenByOther';
+  const isNameValid = isLoginMode || cleanName.length >= 2;
+  const isUsernameValid =
+    formatCheck.valid && (isUsernameAvailable || isLoginMode);
   const isPasswordValid = password.length >= 6;
-  const isConfirmValid = confirmPassword.length >= 6 && confirmPassword === password;
+  const isConfirmValid =
+    isLoginMode || (confirmPassword.length >= 6 && confirmPassword === password);
   const isFormValid = isNameValid && isUsernameValid && isPasswordValid && isConfirmValid;
 
   const usernameInlineError = (() => {
@@ -295,21 +299,25 @@ export function Onboarding({
 
               <div className="ml-[48px] h-[0.5px]" style={{ backgroundColor: borderColor }} />
 
-              {/* Row 2: First Name */}
-              <div className="flex min-h-[54px] items-center gap-[13px] px-[16px]">
-                <User size={18} color={iconColor} fill={iconColor} />
-                <input
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder={t.firstName}
-                  maxLength={32}
-                  autoComplete="given-name"
-                  className="w-full bg-transparent py-[12px] text-[16px] text-white placeholder-[#636366] outline-none"
-                />
-              </div>
+              {!isLoginMode && (
+                <>
+                  {/* Row 2: First Name */}
+                  <div className="flex min-h-[54px] items-center gap-[13px] px-[16px]">
+                    <User size={18} color={iconColor} fill={iconColor} />
+                    <input
+                      type="text"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder={t.firstName}
+                      maxLength={32}
+                      autoComplete="given-name"
+                      className="w-full bg-transparent py-[12px] text-[16px] text-white placeholder-[#636366] outline-none"
+                    />
+                  </div>
 
-              <div className="ml-[48px] h-[0.5px]" style={{ backgroundColor: borderColor }} />
+                  <div className="ml-[48px] h-[0.5px]" style={{ backgroundColor: borderColor }} />
+                </>
+              )}
 
               {/* Row 3: Username */}
               <div className="flex min-h-[54px] items-center gap-[13px] px-[16px]">
@@ -348,9 +356,17 @@ export function Onboarding({
                     usernameStatus.status === 'reserved' ||
                     usernameStatus.status === 'invalid' ||
                     usernameStatus.status === 'error') && (
-                    <span className="flex shrink-0 items-center gap-1 text-[12px] font-medium text-[#FF453A]">
-                      <XCircle size={15} />
-                      {usernameStatus.status === 'reserved'
+                    <span
+                      className={`flex shrink-0 items-center gap-1 text-[12px] font-medium ${
+                        usernameStatus.status === 'takenByOther' ? 'text-[#30D158]' : 'text-[#FF453A]'
+                      }`}
+                    >
+                      {usernameStatus.status === 'takenByOther' ? <CheckCircle2 size={15} /> : <XCircle size={15} />}
+                      {usernameStatus.status === 'takenByOther'
+                        ? language === 'ro'
+                          ? 'Cont existent'
+                          : 'Existing account'
+                        : usernameStatus.status === 'reserved'
                         ? language === 'ro'
                           ? 'Rezervat'
                           : 'Reserved'
@@ -379,7 +395,7 @@ export function Onboarding({
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder={t.passwordPlaceholder}
-                  autoComplete="new-password"
+                  autoComplete={isLoginMode ? 'current-password' : 'new-password'}
                   className="w-full bg-transparent py-[12px] text-[16px] text-white placeholder-[#636366] outline-none"
                 />
                 <button
@@ -392,28 +408,32 @@ export function Onboarding({
                 </button>
               </div>
 
-              <div className="ml-[48px] h-[0.5px]" style={{ backgroundColor: borderColor }} />
+              {!isLoginMode && (
+                <>
+                  <div className="ml-[48px] h-[0.5px]" style={{ backgroundColor: borderColor }} />
 
-              {/* Row 5: Confirm password */}
-              <div className="flex min-h-[54px] items-center gap-[13px] px-[16px]">
-                <ShieldLockIcon size={18} color={iconColor} />
-                <input
-                  type={showConfirmPassword ? 'text' : 'password'}
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder={t.confirmPasswordPlaceholder}
-                  autoComplete="new-password"
-                  className="w-full bg-transparent py-[12px] text-[16px] text-white placeholder-[#636366] outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowConfirmPassword((v) => !v)}
-                  className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full text-[#8E8E93] transition-opacity active:opacity-60"
-                  aria-label="Toggle confirm password visibility"
-                >
-                  {showConfirmPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                </button>
-              </div>
+                  {/* Row 5: Confirm password */}
+                  <div className="flex min-h-[54px] items-center gap-[13px] px-[16px]">
+                    <ShieldLockIcon size={18} color={iconColor} />
+                    <input
+                      type={showConfirmPassword ? 'text' : 'password'}
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder={t.confirmPasswordPlaceholder}
+                      autoComplete="new-password"
+                      className="w-full bg-transparent py-[12px] text-[16px] text-white placeholder-[#636366] outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowConfirmPassword((v) => !v)}
+                      className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full text-[#8E8E93] transition-opacity active:opacity-60"
+                      aria-label="Toggle confirm password visibility"
+                    >
+                      {showConfirmPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
 
             {activeInlineError && (

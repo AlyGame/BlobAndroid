@@ -88,6 +88,8 @@ type StoredUsername = {
   username: string;
   displayName: string;
   ownerTokenHash: string;
+  ownerTokenHashes?: string[];
+  passwordHash?: string;
   createdAt: number;
   updatedAt: number;
   referredBy?: string;
@@ -387,7 +389,20 @@ function issueSession(payload: {
   partnerId?: string;
 }): { token: string; session: Omit<SessionRecord, 'tokenHash'> } {
   const now = Date.now();
-  const token = crypto.randomBytes(32).toString('base64url');
+  const payloadJson = JSON.stringify({
+    role: payload.role,
+    email: payload.email,
+    name: payload.name,
+    partnerId: payload.partnerId,
+    createdAt: now,
+    expiresAt: now + SESSION_TTL_MS,
+  });
+  const payloadEncoded = Buffer.from(payloadJson, 'utf8').toString('base64url');
+  const signature = crypto
+    .createHmac('sha256', _SESSION_SIGNING_SECRET)
+    .update(payloadEncoded)
+    .digest('base64url');
+  const token = `${payloadEncoded}.${signature}`;
   const tokenHash = hmacSessionKey(token);
   const record: SessionRecord = {
     tokenHash,
@@ -449,6 +464,61 @@ function extractBearerToken(req: Request): string | null {
 function getAuthenticatedSession(req: Request): SessionRecord | null {
   const token = extractBearerToken(req);
   if (!token) return null;
+
+  const separator = token.lastIndexOf('.');
+  if (separator > 0) {
+    const payloadEncoded = token.slice(0, separator);
+    const suppliedSignature = token.slice(separator + 1);
+    const expectedSignature = crypto
+      .createHmac('sha256', _SESSION_SIGNING_SECRET)
+      .update(payloadEncoded)
+      .digest('base64url');
+    if (
+      suppliedSignature.length !== expectedSignature.length ||
+      !crypto.timingSafeEqual(
+        Buffer.from(suppliedSignature),
+        Buffer.from(expectedSignature)
+      )
+    ) {
+      return null;
+    }
+
+    try {
+      const payload = JSON.parse(
+        Buffer.from(payloadEncoded, 'base64url').toString('utf8')
+      ) as {
+        role: 'admin' | 'partner';
+        email: string;
+        name: string;
+        partnerId?: string;
+        createdAt: number;
+        expiresAt: number;
+      };
+      if (
+        !payload ||
+        (payload.role !== 'admin' && payload.role !== 'partner') ||
+        typeof payload.email !== 'string' ||
+        typeof payload.name !== 'string' ||
+        !Number.isFinite(payload.createdAt) ||
+        !Number.isFinite(payload.expiresAt) ||
+        Date.now() > payload.expiresAt
+      ) {
+        return null;
+      }
+      return {
+        tokenHash: hmacSessionKey(token),
+        role: payload.role,
+        email: payload.email,
+        name: payload.name,
+        partnerId: payload.partnerId,
+        createdAt: payload.createdAt,
+        expiresAt: payload.expiresAt,
+      };
+    } catch {
+      return null;
+    }
+  }
+
   const tokenHash = hmacSessionKey(token);
   const record = sessions.get(tokenHash);
   if (!record) return null;
@@ -893,7 +963,7 @@ function requireRole(role: 'admin' | 'partner') {
   };
 }
 
-async function startServer(): Promise<void> {
+export async function createBlobApp(): Promise<express.Express> {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
@@ -1725,7 +1795,12 @@ async function startServer(): Promise<void> {
     if (
       typeof ownerToken === 'string' &&
       ownerToken.trim().length >= 16 &&
-      constantTimeStringEqual(sha256Hex(ownerToken.trim()), existing.ownerTokenHash)
+      (
+        constantTimeStringEqual(sha256Hex(ownerToken.trim()), existing.ownerTokenHash) ||
+        (existing.ownerTokenHashes || []).some((hash) =>
+          constantTimeStringEqual(sha256Hex(ownerToken.trim()), hash)
+        )
+      )
     ) {
       res.json({ status: 'ownedByCurrent', displayName: existing.displayName });
       return;
@@ -1744,6 +1819,11 @@ async function startServer(): Promise<void> {
     const displayNameRaw =
       typeof req.body?.displayName === 'string' ? req.body.displayName.trim() : '';
     const displayName = displayNameRaw.slice(0, 48) || validation.username;
+    const passwordHash =
+      typeof req.body?.passwordHash === 'string' &&
+      req.body.passwordHash.startsWith('pbkdf2-sha256$210000$')
+        ? req.body.passwordHash.slice(0, 256)
+        : '';
 
     const ownerTokenHeader =
       typeof req.headers['x-blob-owner-token'] === 'string'
@@ -1762,9 +1842,15 @@ async function startServer(): Promise<void> {
     if (existing) {
       if (
         ownerTokenHeader.length >= 16 &&
-        constantTimeStringEqual(sha256Hex(ownerTokenHeader), existing.ownerTokenHash)
+        (
+          constantTimeStringEqual(sha256Hex(ownerTokenHeader), existing.ownerTokenHash) ||
+          (existing.ownerTokenHashes || []).some((hash) =>
+            constantTimeStringEqual(sha256Hex(ownerTokenHeader), hash)
+          )
+        )
       ) {
         existing.displayName = displayName;
+        if (passwordHash) existing.passwordHash = passwordHash;
         existing.updatedAt = now;
         saveStore(store);
         res.json({
@@ -1791,6 +1877,7 @@ async function startServer(): Promise<void> {
       username: validation.username,
       displayName,
       ownerTokenHash,
+      ...(passwordHash ? { passwordHash } : {}),
       createdAt: now,
       updatedAt: now,
       ...(referredByValidation && referredByValidation.ok
@@ -1804,6 +1891,44 @@ async function startServer(): Promise<void> {
       username: validation.username,
       displayName,
       ownerToken: issuedOwnerToken,
+    });
+  });
+
+  app.post('/api/usernames/login', (req, res) => {
+    const validation = validateUsernameStrict(req.body?.username);
+    if (!validation.ok) {
+      res.status(400).json({ status: validation.status, reason: validation.reason });
+      return;
+    }
+
+    const passwordHash =
+      typeof req.body?.passwordHash === 'string'
+        ? req.body.passwordHash.slice(0, 256)
+        : '';
+    const existing = store.usernames[validation.username];
+    if (
+      !existing ||
+      !existing.passwordHash ||
+      !passwordHash ||
+      !constantTimeStringEqual(passwordHash, existing.passwordHash)
+    ) {
+      res.status(401).json({ status: 'invalidCredentials', error: 'Invalid username or password.' });
+      return;
+    }
+
+    const ownerToken = crypto.randomBytes(32).toString('base64url');
+    const ownerTokenHash = sha256Hex(ownerToken);
+    existing.ownerTokenHashes = Array.from(
+      new Set([...(existing.ownerTokenHashes || []), ownerTokenHash])
+    ).slice(-20);
+    existing.updatedAt = Date.now();
+    saveStore(store);
+
+    res.json({
+      status: 'loggedIn',
+      username: existing.username,
+      displayName: existing.displayName,
+      ownerToken,
     });
   });
 
@@ -1832,9 +1957,16 @@ async function startServer(): Promise<void> {
     });
   }
 
+  return app;
+}
+
+async function startServer(): Promise<void> {
+  const app = await createBlobApp();
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Blob server listening on http://0.0.0.0:${PORT}`);
   });
 }
 
-void startServer();
+if (process.env.VERCEL !== '1') {
+  void startServer();
+}

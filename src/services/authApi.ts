@@ -347,6 +347,7 @@ export async function registerIdentityViaServer(input: {
   displayName: string;
   deviceUUID: string;
   deviceSignature: string;
+  passwordHash?: string;
   createdAt?: number;
 }): Promise<{ recordName: string; environment?: string }> {
   const { signal, cleanup } = createRequestTimeoutSignal(15_000);
@@ -408,6 +409,7 @@ export async function claimUsernameViaServer(input: {
   username: string;
   displayName: string;
   ownerToken?: string | null;
+  passwordHash?: string;
   referredBy?: string;
 }): Promise<{
   status: 'claimed' | 'ownedByCurrent';
@@ -425,6 +427,7 @@ export async function claimUsernameViaServer(input: {
     body: JSON.stringify({
       username: input.username,
       displayName: input.displayName,
+      passwordHash: input.passwordHash,
       referredBy: input.referredBy,
     }),
   });
@@ -439,6 +442,34 @@ export async function claimUsernameViaServer(input: {
   }
   return {
     status: data.status,
+    username: data.username,
+    displayName: data.displayName || data.username,
+    ownerToken: data.ownerToken,
+  };
+}
+
+export async function loginUsernameViaServer(input: {
+  username: string;
+  passwordHash: string;
+}): Promise<{
+  username: string;
+  displayName: string;
+  ownerToken: string;
+}> {
+  const res = await fetch(apiUrl('/api/usernames/login'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const data = await parseJsonSafe<{
+    username?: string;
+    displayName?: string;
+    ownerToken?: string;
+  }>(res);
+  if (!res.ok || !data.username || !data.ownerToken) {
+    throw new Error(data.error || 'Invalid username or password.');
+  }
+  return {
     username: data.username,
     displayName: data.displayName || data.username,
     ownerToken: data.ownerToken,

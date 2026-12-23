@@ -386,7 +386,9 @@ type ClusterProps = { scoreSum: number };
     const map = mapRef.current;
     if (!map) return;
     const index = new Supercluster<PointProps, ClusterProps>({
-      radius: 64, maxZoom: CLUSTER_MAX_ZOOM, extent: 512,
+      radius: 56,
+      maxZoom: CLUSTER_MAX_ZOOM,
+      extent: 512,
       map: p => ({ scoreSum: p.report.score }),
       reduce: (a, p) => { a.scoreSum += p.scoreSum; },
     });

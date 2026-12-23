@@ -56,6 +56,9 @@ import {
   testCloudKitConnection,
   validateUsernameFormat,
   initializeCloudKitAuth,
+  hashPassword,
+  checkUsernameStatus,
+  saveUsernameOwnerToken,
 } from './services/cloudkit';
 import {
   createServerReward,
@@ -66,6 +69,7 @@ import {
   fetchServerRewards,
   isBackendApiAvailable,
   logoutPortalSession,
+  loginUsernameViaServer,
   updateAdminPartnerStatus,
   updateServerReward,
 } from './services/authApi';
@@ -533,11 +537,49 @@ export default function App() {
       return;
     }
     const cleanUser = validation.username;
+    const passwordHash = await hashPassword(_rawPassword);
+
+    if (isBackendApiAvailable()) {
+      const status = await checkUsernameStatus(cloudKitConfig, cleanUser);
+      if (status.status === 'takenByOther') {
+        try {
+          const login = await loginUsernameViaServer({
+            username: cleanUser,
+            passwordHash,
+          });
+          saveUsernameOwnerToken(login.ownerToken);
+          const profile = {
+            firstName: login.displayName,
+            username: login.username,
+            passwordHash,
+            avatarDataUrl,
+            language,
+            createdAt: Date.now(),
+          };
+          saveProfileToStorage(profile);
+          setName(profile.firstName);
+          setUsername(profile.username);
+          setPasswordHash(passwordHash);
+          setOnboarded(true);
+          return;
+        } catch (err) {
+          showAlert(
+            'Blob',
+            err instanceof Error
+              ? err.message
+              : language === 'ro'
+                ? 'Utilizatorul sau parola sunt incorecte.'
+                : 'Incorrect username or password.'
+          );
+          return;
+        }
+      }
+    }
 
     const profile = {
       firstName: cleanName,
       username: cleanUser,
-      passwordHash: '',
+      passwordHash,
       avatarDataUrl,
       language,
       createdAt: Date.now(),
@@ -570,10 +612,10 @@ export default function App() {
       saveReportsToStorage([]);
     }
 
-    saveProfileToStorage({ ...profile, passwordHash: '' });
+    saveProfileToStorage(profile);
     setName(cleanName);
     setUsername(cleanUser);
-    setPasswordHash('');
+    setPasswordHash(passwordHash);
     setOnboarded(true);
   };
 
@@ -651,6 +693,8 @@ export default function App() {
     const updated = [newReport, ...reports];
     setReports(updated);
     saveReportsToStorage(updated);
+    setMapFilter('all');
+    setFocusReportId(newReport.id);
 
     if (cloudKitConfig.enabled) {
       setSyncState('connecting');

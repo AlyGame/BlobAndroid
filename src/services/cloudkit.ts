@@ -4,6 +4,7 @@ import {
   registerIdentityViaServer,
   saveReportViaServer,
   ServerApiError,
+  claimUsernameViaServer,
 } from './authApi';
 import {
   isBannedUsername as isBannedUsernameStrict,
@@ -862,7 +863,7 @@ function readUsernameOwnerToken(): string | null {
   return readStorage(USERNAME_OWNER_TOKEN_KEY);
 }
 
-function saveUsernameOwnerToken(token: string): void {
+export function saveUsernameOwnerToken(token: string): void {
   writeStorage(USERNAME_OWNER_TOKEN_KEY, token);
 }
 
@@ -1160,11 +1161,21 @@ export async function registerUserIdentity(
   // an Apple ID can persist their real `UserIdentity` record in CloudKit Public DB.
   if (isBackendApiAvailable()) {
     try {
+      const ownerToken = readUsernameOwnerToken();
+      await claimUsernameViaServer({
+        username: clean,
+        displayName,
+        ownerToken,
+        passwordHash: profile.passwordHash || undefined,
+      }).then((claimed) => {
+        if (claimed.ownerToken) saveUsernameOwnerToken(claimed.ownerToken);
+      });
       await registerIdentityViaServer({
         username: clean,
         displayName,
         deviceUUID,
         deviceSignature,
+        passwordHash: profile.passwordHash || undefined,
         createdAt: profile.createdAt ?? now,
       });
       try {
@@ -1238,6 +1249,7 @@ export async function registerUserIdentity(
     deviceUUID: { value: deviceUUID },
     devicePublicKey: { value: deviceUUID },
     deviceSignature: { value: deviceSignature },
+    passwordHash: { value: profile.passwordHash || '' },
     score: { value: existing?.fields?.score?.value ?? 0 },
     updatedAt: { value: now },
     createdAt: { value: existing?.fields?.createdAt?.value ?? profile.createdAt ?? now },
