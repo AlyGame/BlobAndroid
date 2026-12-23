@@ -277,7 +277,15 @@ export function RewardsView({
                         backgroundColor: isDark ? 'rgba(40, 205, 65, 0.16)' : '#E6F8EC',
                       }}
                     >
-                      <CategoryIcon category={reward.category} color={GREEN} />
+                      {reward.photoUrl || reward.photoDataUrl ? (
+                        <img
+                          src={reward.photoUrl || reward.photoDataUrl}
+                          alt={reward.title}
+                          className="h-full w-full rounded-[13px] object-cover"
+                        />
+                      ) : (
+                        <CategoryIcon category={reward.category} color={GREEN} />
+                      )}
                     </div>
 
                     <div className="min-w-0 flex-1">

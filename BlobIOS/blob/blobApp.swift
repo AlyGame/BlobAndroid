@@ -41,6 +41,12 @@ struct blobApp: App {
             .task {
                 await cloudKit.checkAccountStatus()
                 didCheckInitialStatus = true
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(8))
+                    guard !Task.isCancelled else { break }
+                    await cloudKit.checkAccountStatus()
+                    didCheckInitialStatus = true
+                }
             }
             .onChange(of: scenePhase) { _, newPhase in
                 guard newPhase == .active else { return }
@@ -143,9 +149,7 @@ private struct CloudKitRequiredView: View {
                     .disabled(isRetrying)
 
                     Button {
-                        if let url = URL(string: UIApplication.openSettingsURLString) {
-                            UIApplication.shared.open(url)
-                        }
+                        openCloudSettings()
                     } label: {
                         Text(isRomanian ? "Deschide Setări" : "Open Settings")
                             .font(.subheadline.weight(.semibold))
@@ -161,6 +165,25 @@ private struct CloudKitRequiredView: View {
                 Spacer()
             }
             .padding(.vertical, 32)
+        }
+    }
+
+    private func openCloudSettings() {
+        let iCloudURLs = [
+            "App-prefs:APPLE_ACCOUNT&path=ICLOUD_SERVICE",
+            "App-prefs:APPLE_ACCOUNT",
+        ]
+
+        for rawURL in iCloudURLs {
+            if let url = URL(string: rawURL),
+               UIApplication.shared.canOpenURL(url) {
+                UIApplication.shared.open(url)
+                return
+            }
+        }
+
+        if let url = URL(string: UIApplication.openSettingsURLString) {
+            UIApplication.shared.open(url)
         }
     }
 }

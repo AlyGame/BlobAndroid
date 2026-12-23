@@ -8,12 +8,13 @@ final class PassThroughWebView: WKWebView {
     var passThroughEnabled = false
     var interactiveRects: [CGRect] = []
     weak var tabBarRef: UITabBar?
+    weak var nativeMapRef: MKMapView?
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         if let tabBar = tabBarRef, !tabBar.isHidden, tabBar.window != nil, tabBar.isUserInteractionEnabled {
             let pointInTabBar = tabBar.convert(point, from: self)
             if tabBar.bounds.contains(pointInTabBar) {
-                return nil
+                return tabBar.hitTest(pointInTabBar, with: event) ?? tabBar
             }
         }
         if passThroughEnabled {
@@ -25,7 +26,13 @@ final class PassThroughWebView: WKWebView {
                 return rect.contains(point)
             }
             if !insideUI {
-                return nil
+                guard let nativeMap = nativeMapRef,
+                      !nativeMap.isHidden,
+                      nativeMap.isUserInteractionEnabled else {
+                    return nil
+                }
+                let pointInMap = nativeMap.convert(point, from: self)
+                return nativeMap.hitTest(pointInMap, with: event) ?? nativeMap
             }
         }
         return super.hitTest(point, with: event)
@@ -38,6 +45,7 @@ final class NativeMapBridgeViewController: CAPBridgeViewController, WKScriptMess
     private var passThroughWebView: PassThroughWebView?
     private var nativeMap: MKMapView?
     private var nativeTabBar: UITabBar?
+    private var nativeTabBarHeightConstraint: NSLayoutConstraint?
     private let locationManager = CLLocationManager()
     private var activeTab: String = "scan"
     private var reportAnnotations: [String: MKPointAnnotation] = [:]
@@ -95,6 +103,8 @@ final class NativeMapBridgeViewController: CAPBridgeViewController, WKScriptMess
         map.showsUserLocation = true
         map.delegate = self
         map.pointOfInterestFilter = .includingAll
+        map.isMultipleTouchEnabled = true
+        map.layoutMargins = UIEdgeInsets(top: 8, left: 8, bottom: 32, right: 8)
         map.setRegion(Self.defaultRegion, animated: false)
         map.isHidden = true
         view.insertSubview(map, at: 0)
@@ -105,6 +115,7 @@ final class NativeMapBridgeViewController: CAPBridgeViewController, WKScriptMess
             map.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         nativeMap = map
+        passThroughWebView?.nativeMapRef = map
 
         // 2. Native Apple Liquid Glass UITabBar (hidden until user completes onboarding)
         let tabBar = UITabBar(frame: .zero)
@@ -121,6 +132,9 @@ final class NativeMapBridgeViewController: CAPBridgeViewController, WKScriptMess
         tabBar.items = items
         tabBar.selectedItem = items[0]
         view.addSubview(tabBar)
+        let tabBarHeight = tabBar.heightAnchor.constraint(equalToConstant: 49)
+        tabBarHeight.isActive = true
+        nativeTabBarHeightConstraint = tabBarHeight
         NSLayoutConstraint.activate([
             tabBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tabBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -186,6 +200,19 @@ final class NativeMapBridgeViewController: CAPBridgeViewController, WKScriptMess
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         if let map = nativeMap {
+            let bottomInset = 32 + view.safeAreaInsets.bottom
+            map.layoutMargins = UIEdgeInsets(
+                top: 8 + view.safeAreaInsets.top,
+                left: 8,
+                bottom: bottomInset,
+                right: 8
+            )
+            raiseNativeMapLegalControls(in: map, bottomInset: bottomInset)
+        }
+        if let tabBarHeight = nativeTabBarHeightConstraint {
+            tabBarHeight.constant = 49 + view.safeAreaInsets.bottom
+        }
+        if let map = nativeMap {
             view.sendSubviewToBack(map)
         }
         if let tabBar = nativeTabBar {
@@ -195,6 +222,32 @@ final class NativeMapBridgeViewController: CAPBridgeViewController, WKScriptMess
                 view.bringSubviewToFront(tabBar)
             }
         }
+    }
+
+    private func raiseNativeMapLegalControls(in map: MKMapView, bottomInset: CGFloat) {
+        func visit(_ view: UIView) {
+            let className = String(describing: type(of: view))
+            let looksLikeLegalControl =
+                className.lowercased().contains("attribution") ||
+                className.lowercased().contains("applelogo") ||
+                className.lowercased().contains("legal")
+
+            if looksLikeLegalControl,
+               view.frame.width > 0,
+               view.frame.height > 0,
+               view.frame.minX < map.bounds.width * 0.35,
+               view.frame.maxY > map.bounds.height - 70 {
+                var frame = view.frame
+                frame.origin.y = map.bounds.height - bottomInset - frame.height
+                view.frame = frame
+            }
+
+            for child in view.subviews {
+                visit(child)
+            }
+        }
+
+        visit(map)
     }
 
     // MARK: - CLLocationManagerDelegate

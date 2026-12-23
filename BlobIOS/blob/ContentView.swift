@@ -2854,6 +2854,9 @@ final class AppModel {
         UserDefaults.standard.removeObject(forKey: "firstName")
         UserDefaults.standard.removeObject(forKey: "username")
         UserDefaults.standard.set(false, forKey: "didFinishOnboarding")
+        NSUbiquitousKeyValueStore.default.removeObject(forKey: "blob_username")
+        NSUbiquitousKeyValueStore.default.removeObject(forKey: "blob_displayName")
+        NSUbiquitousKeyValueStore.default.synchronize()
         showOnboardingCallback?()
     }
 
@@ -8417,6 +8420,12 @@ struct ContentView: View {
                         await model.checkIncomingFriendRequests()
                     }
                 }
+                .task {
+                    while !Task.isCancelled {
+                        await model.refreshPublicMap()
+                        try? await Task.sleep(for: .seconds(15))
+                    }
+                }
             } else if didFinishOnboarding && !forceShowOnboarding && !isAuthenticated && hasSavedAccount {
                 LoginView(onSuccess: {
                     withAnimation(Eco.Motion.standard) {
@@ -8434,6 +8443,24 @@ struct ContentView: View {
                     }
                 })
                 .preferredColorScheme(AppTheme(rawValue: storedTheme)?.colorScheme)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .ckAccountDidChange)) { _ in
+            Task {
+                await CloudKitService.shared.checkAccountStatus()
+                guard CloudKitService.shared.iCloudStatus == .available else { return }
+
+                if (UserDefaults.standard.string(forKey: "username") ?? "").isEmpty,
+                   let account = await CloudKitService.shared.autoDiscoverICloudAccount() {
+                    UserDefaults.standard.set(account.username, forKey: "username")
+                    UserDefaults.standard.set(account.displayName, forKey: "firstName")
+                    UserDefaults.standard.set(true, forKey: "didFinishOnboarding")
+                    await MainActor.run {
+                        didFinishOnboarding = true
+                        isAuthenticated = true
+                        model.reloadUser()
+                    }
+                }
             }
         }
         .onAppear {

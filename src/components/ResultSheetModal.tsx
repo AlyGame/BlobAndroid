@@ -25,6 +25,8 @@ type Props = {
     detections?: DetectionItem[];
   }) => void;
   onClose: () => void;
+  saving?: boolean;
+  uploadProgress?: number;
 };
 
 function inferCategoryFromCapture(score: number, detections?: DetectionItem[]): WasteCategory {
@@ -51,6 +53,8 @@ export function ResultSheetModal({
   isDark,
   onSave,
   onClose,
+  saving = false,
+  uploadProgress = 0,
 }: Props) {
   useModalOverlay(Boolean(pendingCapture));
 
@@ -250,7 +254,7 @@ export function ResultSheetModal({
             variant="filled"
             tint={canSave ? GREEN : '#8E8E93'}
             size="lg"
-            disabled={!canSave}
+            disabled={!canSave || saving}
             icon={<CheckCircle2 size={18} />}
             className="mt-[2px] w-full !h-[50px] !text-[16px] font-semibold"
             onClick={() =>
@@ -263,7 +267,11 @@ export function ResultSheetModal({
               })
             }
           >
-            {isBlocked && zoneEval ? zoneEval.title : t.save}
+            {saving
+              ? `${language === 'ro' ? 'Se încarcă în CloudKit' : 'Uploading to CloudKit'} ${uploadProgress}%`
+              : isBlocked && zoneEval
+                ? zoneEval.title
+                : t.save}
           </Button>
         </div>
       )}

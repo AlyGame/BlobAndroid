@@ -254,6 +254,8 @@ final class CloudKitService: ObservableObject {
         }
 
         enableCloudKitIfPossible()
+        isLocalOnly = false
+        lastError = nil
 
         // Local-only path — no CKContainer
         guard let container, !isLocalOnly else {
@@ -265,7 +267,8 @@ final class CloudKitService: ObservableObject {
         do {
             let status = try await container.accountStatus()
             switch status {
-            case .available:              
+            case .available:
+                cachedUserRecordID = nil
                 iCloudStatus = .available
                 await subscribeToPublicReports()
                 let currentUsername = (UserDefaults.standard.string(forKey: "username") ?? "").sanitizedUsername
@@ -273,7 +276,9 @@ final class CloudKitService: ObservableObject {
                     await subscribeToFriendRequests(for: currentUsername)
                 }
                 await seedDevelopmentSchemaIfNeeded()
-            case .noAccount:              iCloudStatus = .notAvailable
+            case .noAccount:
+                cachedUserRecordID = nil
+                iCloudStatus = .notAvailable
             case .restricted:             iCloudStatus = .restricted
             case .temporarilyUnavailable: iCloudStatus = .temporarilyUnavailable
             case .couldNotDetermine:      iCloudStatus = .couldNotDetermine
@@ -281,8 +286,19 @@ final class CloudKitService: ObservableObject {
             }
         } catch {
             print("⚠️ CloudKit checkAccountStatus fallback: \(error.localizedDescription)")
-            iCloudStatus = .notAvailable
-            isLocalOnly = true
+            if let ckError = error as? CKError {
+                switch ckError.code {
+                case .notAuthenticated:
+                    cachedUserRecordID = nil
+                    iCloudStatus = .notAvailable
+                case .networkUnavailable, .networkFailure:
+                    iCloudStatus = .temporarilyUnavailable
+                default:
+                    iCloudStatus = .couldNotDetermine
+                }
+            } else {
+                iCloudStatus = .couldNotDetermine
+            }
         }
     }
 
@@ -373,6 +389,8 @@ final class CloudKitService: ObservableObject {
         record["pointsEarned"]         = sanitizedReport.pointsEarned         as CKRecordValue
         record["frequencyTitle"]       = sanitizedReport.frequencyTitle       as CKRecordValue
         record["frequencyDescription"] = sanitizedReport.frequencyDescription as CKRecordValue
+        record["place"]                  = sanitizedReport.frequencyDescription   as CKRecordValue
+        record["status"]                 = "reported" as CKRecordValue
 
         // Salvează poza ca CKAsset în CloudKit dacă există
         var fileToAttach = imageURL
@@ -694,6 +712,15 @@ final class CloudKitService: ObservableObject {
         if reserved.contains(username) { return .reserved }
 
         let localUser = UserDefaults.standard.string(forKey: "username")
+        if localUser == username {
+            return .ownedByCurrentICloud(displayName:
+                UserDefaults.standard.string(forKey: "firstName") ?? username)
+        }
+        let registered = UserDefaults.standard.stringArray(forKey: "blob_registered_usernames") ?? []
+        if registered.contains(username) {
+            return .ownedByCurrentICloud(displayName:
+                UserDefaults.standard.string(forKey: "firstName") ?? username)
+        }
         let isHardcodedTaken = Self.findHardcodedExistingUser(username) != nil && localUser != username
 
         guard let publicDB, !isLocalOnly, iCloudStatus == .available else {
@@ -885,7 +912,8 @@ final class CloudKitService: ObservableObject {
         if let privateProfile = try? await fetchPrivateProfile(),
            !privateProfile.username.sanitizedUsername.isEmpty {
             let clean = privateProfile.username.sanitizedUsername
-            return (clean, clean)
+            let displayName = UserDefaults.standard.string(forKey: "firstName") ?? clean
+            return (clean, displayName)
         }
 
         // 3. Căutare în Public Database după ownerICloudID
@@ -1573,14 +1601,40 @@ final class CloudKitService: ObservableObject {
 
 extension EnvReport {
     init?(from record: CKRecord) {
-        guard
-            let lat    = record["latitude"]        as? Double,
-            let lon    = record["longitude"]       as? Double,
-            let score  = record["pollutionScore"]  as? Int,
-            let result = record["detectionResult"] as? String,
-            let ts     = record["timestamp"]       as? Date,
-            let user   = record["username"]        as? String
-        else { return nil }
+        guard let lat = record["latitude"] as? Double,
+              let lon = record["longitude"] as? Double,
+              let result = record["detectionResult"] as? String,
+              let user = record["username"] as? String else { return nil }
+
+        let score: Int
+        if let ckScore = record["pollutionScore"] as? Int {
+            score = ckScore
+        } else if let ckScore = record["pollutionScore"] as? NSNumber {
+            score = ckScore.intValue
+        } else if let ckScore = record["score"] as? Int {
+            score = ckScore
+        } else if let ckScore = record["score"] as? NSNumber {
+            score = ckScore.intValue
+        } else {
+            return nil
+        }
+
+        let ts: Date
+        if let ckDate = record["timestamp"] as? Date {
+            ts = ckDate
+        } else if let ckTimestamp = record["timestamp"] as? NSNumber {
+            ts = Date(timeIntervalSince1970: ckTimestamp.doubleValue / 1000.0)
+        } else if let ckTimestamp = record["timestamp"] as? String,
+                  let milliseconds = Double(ckTimestamp) {
+            ts = Date(timeIntervalSince1970: milliseconds / 1000.0)
+        } else if let ckTimestamp = record["timestamp"] as? String,
+                  let parsed = ISO8601DateFormatter().date(from: ckTimestamp) {
+            ts = parsed
+        } else if let ckDate = record["createdAtMs"] as? NSNumber {
+            ts = Date(timeIntervalSince1970: ckDate.doubleValue / 1000.0)
+        } else {
+            return nil
+        }
 
         // Missing legacy awards are unknown; never invent points while importing history.
         let points = max(0, min((record["pointsEarned"] as? Int) ?? 0, 26))

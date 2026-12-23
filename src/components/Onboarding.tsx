@@ -21,6 +21,7 @@ import { useModalOverlay } from '../utils/modalOverlay';
 import {
   checkUsernameStatus,
   loadCloudKitConfig,
+  initializeCloudKitAuth,
   validateUsernameFormat,
   type UsernameStatus,
 } from '../services/cloudkit';
@@ -118,10 +119,62 @@ export function Onboarding({
     };
   }, [username]);
 
+  useEffect(() => {
+    const cfg = loadCloudKitConfig();
+    if (!cfg.enabled) return;
+
+    let stopped = false;
+    let running = false;
+
+    const reconnectAutomatically = async () => {
+      if (stopped || running || document.visibilityState === 'hidden') return;
+      running = true;
+      try {
+        setUsernameStatus((current) =>
+        typeof current === 'object' && current.status === 'error'
+          ? 'checking'
+          : current
+        );
+        const auth = await initializeCloudKitAuth(cfg);
+        if (auth.authenticated) {
+          if (username) {
+            const next = await checkUsernameStatus(cfg, username);
+            if (!stopped) setUsernameStatus(next);
+          }
+        } else if (!stopped) {
+          setUsernameStatus('checking');
+        }
+      } catch {
+        if (!stopped) setUsernameStatus('checking');
+      } finally {
+        running = false;
+      }
+    };
+
+    void reconnectAutomatically();
+    const interval = window.setInterval(reconnectAutomatically, 10_000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void reconnectAutomatically();
+    };
+    window.addEventListener('online', reconnectAutomatically);
+    document.addEventListener('visibilitychange', onVisible);
+
+    return () => {
+      stopped = true;
+      window.clearInterval(interval);
+      window.removeEventListener('online', reconnectAutomatically);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [username]);
+
   const isUsernameAvailable =
     usernameStatus !== 'idle' &&
     usernameStatus !== 'checking' &&
-    (usernameStatus.status === 'available' || usernameStatus.status === 'ownedByCurrent');
+    (
+      usernameStatus.status === 'available' ||
+      usernameStatus.status === 'ownedByCurrent' ||
+      (usernameStatus.status === 'takenByOther' && password.length >= 6)
+    );
   const isNameValid = cleanName.length >= 2;
   const isUsernameValid = formatCheck.valid && isUsernameAvailable;
   const isPasswordValid = password.length >= 6;
@@ -160,10 +213,15 @@ export function Onboarding({
     if (usernameStatus !== 'idle' && usernameStatus !== 'checking') {
       if (usernameStatus.status === 'error') {
         return language === 'ro'
-          ? 'CloudKit este deconectat sau indisponibil. Conectează-te pentru a continua.'
-          : 'CloudKit is disconnected or unavailable. Connect to continue.';
+          ? 'Contul poate fi creat local. CloudKit este doar o sincronizare opțională.'
+          : 'The account can be created locally. CloudKit is optional synchronization.';
       }
       if (usernameStatus.status === 'takenByOther') {
+        if (password.length >= 6) {
+          return language === 'ro'
+            ? 'Cont găsit. Folosește parola contului pentru recuperare.'
+            : 'Existing account found. Use your account password to recover it.';
+        }
         return language === 'ro'
           ? 'Acest nume de utilizator este deja folosit.'
           : 'This username is already taken.';
@@ -392,9 +450,11 @@ export function Onboarding({
             </div>
 
             {activeInlineError && (
-              <p className="mt-[10px] px-[8px] text-[12.5px] font-medium" style={{ color: IOS_RED }}>
-                {activeInlineError}
-              </p>
+              <>
+                <p className="mt-[10px] px-[8px] text-[12.5px] font-medium" style={{ color: IOS_RED }}>
+                  {activeInlineError}
+                </p>
+              </>
             )}
           </div>
         </div>

@@ -15,10 +15,38 @@ const ENV_ADMIN_EMAIL = (process.env.BLOB_ADMIN_EMAIL || 'proiect.blob@gmail.com
   .trim()
   .toLowerCase();
 const ENV_ADMIN_PASSWORD = (process.env.BLOB_ADMIN_PASSWORD || '').trim();
+const CLOUDKIT_CONTAINER =
+  (process.env.CLOUDKIT_CONTAINER || 'iCloud.com.sebastian.blob').trim();
+const CLOUDKIT_ENV =
+  (process.env.CLOUDKIT_ENV || 'production').trim() === 'development'
+    ? 'development'
+    : 'production';
+const CLOUDKIT_KEY_ID =
+  (process.env.CLOUDKIT_KEY_ID || 'c251eaf84e0247efbb396ab0dadeac8b6570eede05cd9a539aeb8b104448e33e').trim();
+const CLOUDKIT_TEAM_ID =
+  (process.env.CLOUDKIT_TEAM_ID || 'P543AFL2T6').trim();
+const CLOUDKIT_PEM_PATH =
+  (process.env.CLOUDKIT_PEM_PATH || path.join(process.cwd(), 'eckey.pem')).trim();
 
 // Ephemeral fallback signing secret if unset (not persisted or placed in .env.example).
-const _SESSION_SIGNING_SECRET =
-  process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
+const SESSION_SECRET_FILE = path.join(process.cwd(), '.data', '.session-secret');
+function getOrCreateSessionSigningSecret(): string {
+  const configured = process.env.SESSION_SECRET?.trim();
+  if (configured) return configured;
+  try {
+    fs.mkdirSync(path.dirname(SESSION_SECRET_FILE), { recursive: true, mode: 0o700 });
+    if (fs.existsSync(SESSION_SECRET_FILE)) {
+      const stored = fs.readFileSync(SESSION_SECRET_FILE, 'utf8').trim();
+      if (stored) return stored;
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(SESSION_SECRET_FILE, generated, { mode: 0o600 });
+    return generated;
+  } catch {
+    return crypto.randomBytes(32).toString('hex');
+  }
+}
+const _SESSION_SIGNING_SECRET = getOrCreateSessionSigningSecret();
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
 const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
@@ -40,6 +68,21 @@ type StoredPartner = {
 
 type PublicPartner = Omit<StoredPartner, 'passwordHash'>;
 
+type StoredReward = {
+  id: string;
+  partnerId: string;
+  partnerName: string;
+  title: string;
+  description: string;
+  pointsCost: number;
+  category: 'food' | 'mobility' | 'shopping' | 'eco';
+  active: boolean;
+  stockLimit?: number;
+  photoDataUrl?: string;
+  redemptionCount: number;
+  createdAt: number;
+};
+
 type StoredUsername = {
   username: string;
   displayName: string;
@@ -54,6 +97,7 @@ type AuthStoreData = {
   adminPasswordHash: string | null;
   adminClaimedAt: number | null;
   partners: StoredPartner[];
+  rewards: StoredReward[];
   usernames: Record<string, StoredUsername>;
 };
 
@@ -109,6 +153,7 @@ function createDefaultStore(): AuthStoreData {
     adminPasswordHash: null,
     adminClaimedAt: null,
     partners: SEEDED_PUBLIC_PARTNERS.map((p) => ({ ...p })),
+    rewards: [],
     usernames: {},
   };
 }
@@ -129,6 +174,9 @@ function loadStore(): AuthStoreData {
       partners: Array.isArray(parsed.partners)
         ? parsed.partners
         : SEEDED_PUBLIC_PARTNERS.map((p) => ({ ...p })),
+      rewards: Array.isArray(parsed.rewards)
+        ? (parsed.rewards as StoredReward[])
+        : [],
       usernames:
         parsed.usernames && typeof parsed.usernames === 'object' ? parsed.usernames : {},
     };
@@ -157,6 +205,93 @@ function hmacSessionKey(token: string): string {
     .createHmac('sha256', _SESSION_SIGNING_SECRET)
     .update(token, 'utf8')
     .digest('hex');
+}
+
+function derSignatureToJose(derSignature: Buffer): Buffer {
+  let offset = 0;
+  if (derSignature[offset++] !== 0x30) throw new Error('Invalid EC signature');
+  let sequenceLength = derSignature[offset++];
+  if (sequenceLength & 0x80) {
+    const lengthBytes = sequenceLength & 0x7f;
+    sequenceLength = 0;
+    for (let i = 0; i < lengthBytes; i++) {
+      sequenceLength = (sequenceLength << 8) | derSignature[offset++];
+    }
+  }
+  if (derSignature[offset++] !== 0x02) throw new Error('Invalid EC signature');
+  let rLength = derSignature[offset++];
+  if (rLength & 0x80) {
+    const lengthBytes = rLength & 0x7f;
+    rLength = 0;
+    for (let i = 0; i < lengthBytes; i++) rLength = (rLength << 8) | derSignature[offset++];
+  }
+  let r = derSignature.subarray(offset, offset + rLength);
+  offset += rLength;
+  if (derSignature[offset++] !== 0x02) throw new Error('Invalid EC signature');
+  let sLength = derSignature[offset++];
+  if (sLength & 0x80) {
+    const lengthBytes = sLength & 0x7f;
+    sLength = 0;
+    for (let i = 0; i < lengthBytes; i++) sLength = (sLength << 8) | derSignature[offset++];
+  }
+  let s = derSignature.subarray(offset, offset + sLength);
+  r = r.length > 32 ? r.subarray(r.length - 32) : Buffer.concat([Buffer.alloc(32 - r.length), r]);
+  s = s.length > 32 ? s.subarray(s.length - 32) : Buffer.concat([Buffer.alloc(32 - s.length), s]);
+  return Buffer.concat([r, s]);
+}
+
+function createCloudKitServerToken(): string {
+  const pem = fs.readFileSync(CLOUDKIT_PEM_PATH, 'utf8');
+  const now = Math.floor(Date.now() / 1000);
+  const base64Url = (value: string | Buffer) =>
+    Buffer.from(value).toString('base64url');
+  const header = base64Url(JSON.stringify({
+    alg: 'ES256',
+    kid: CLOUDKIT_KEY_ID,
+    typ: 'JWT',
+  }));
+  const payload = base64Url(JSON.stringify({
+    iss: CLOUDKIT_TEAM_ID,
+    iat: now,
+    exp: now + 1800,
+  }));
+  const signingInput = `${header}.${payload}`;
+  const signature = crypto.sign('sha256', Buffer.from(signingInput), pem);
+  return `${signingInput}.${base64Url(derSignatureToJose(signature))}`;
+}
+
+async function cloudKitRequest(
+  pathname: string,
+  body: unknown,
+  environment: 'development' | 'production' = CLOUDKIT_ENV
+): Promise<unknown> {
+  const token = createCloudKitServerToken();
+  const url = `https://api.apple-cloudkit.com/database/1/${encodeURIComponent(CLOUDKIT_CONTAINER)}/${environment}/public/${pathname}`;
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'X-Apple-CloudKit-Request-KeyID': CLOUDKIT_KEY_ID,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify(body),
+  });
+  const text = await response.text();
+  let data: unknown = {};
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    data = { error: text };
+  }
+  if (!response.ok) {
+    throw new Error(
+      typeof data === 'object' && data && 'reason' in data
+        ? String((data as { reason?: unknown }).reason)
+        : `CloudKit request failed (${response.status})`
+    );
+  }
+  return data;
 }
 
 async function hashPasswordScrypt(password: string): Promise<string> {
@@ -231,12 +366,38 @@ function issueSession(payload: {
   };
 }
 
+function setPortalSessionCookie(res: Response, token: string): void {
+  res.cookie('blob_portal_session', token, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: isProduction,
+    maxAge: SESSION_TTL_MS,
+    path: '/',
+  });
+}
+
 function extractBearerToken(req: Request): string | null {
   const auth = req.headers.authorization;
-  if (!auth || typeof auth !== 'string') return null;
-  if (!auth.startsWith('Bearer ')) return null;
-  const token = auth.slice(7).trim();
-  return token.length > 0 ? token : null;
+  if (auth && typeof auth === 'string' && auth.startsWith('Bearer ')) {
+    const token = auth.slice(7).trim();
+    if (token) return token;
+  }
+
+  const cookieHeader = req.headers.cookie;
+  if (typeof cookieHeader === 'string') {
+    const match = cookieHeader
+      .split(';')
+      .map((part) => part.trim())
+      .find((part) => part.startsWith('blob_portal_session='));
+    if (match) {
+      try {
+        return decodeURIComponent(match.slice(match.indexOf('=') + 1)) || null;
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
 }
 
 function getAuthenticatedSession(req: Request): SessionRecord | null {
@@ -698,7 +859,7 @@ async function startServer(): Promise<void> {
     next();
   });
 
-  app.use('/api', express.json({ limit: '100kb' }));
+  app.use('/api', express.json({ limit: '2mb' }));
 
   // Reject cross-origin state-changing API calls when Origin header is present and mismatched
   app.use('/api', (req, res, next) => {
@@ -755,6 +916,7 @@ async function startServer(): Promise<void> {
     if (token) {
       sessions.delete(hmacSessionKey(token));
     }
+    res.clearCookie('blob_portal_session', { path: '/' });
     res.json({ ok: true });
   });
 
@@ -798,6 +960,7 @@ async function startServer(): Promise<void> {
         email: cleanEmail,
         name: 'Blob Super Admin',
       });
+      setPortalSessionCookie(res, token);
       res.status(201).json({ token, session });
     } catch {
       res.status(500).json({ error: 'Failed to configure admin account.' });
@@ -854,6 +1017,7 @@ async function startServer(): Promise<void> {
       email: expectedEmail,
       name: 'Blob Super Admin',
     });
+    setPortalSessionCookie(res, token);
     res.json({ token, session });
   });
 
@@ -925,6 +1089,7 @@ async function startServer(): Promise<void> {
       name: partner.businessName,
       partnerId: partner.id,
     });
+    setPortalSessionCookie(res, token);
 
     res.status(201).json({
       token,
@@ -973,6 +1138,7 @@ async function startServer(): Promise<void> {
       name: match.businessName,
       partnerId: match.id,
     });
+    setPortalSessionCookie(res, token);
 
     res.json({
       token,
@@ -1017,6 +1183,179 @@ async function startServer(): Promise<void> {
     for (const [key, session] of sessions.entries()) {
       if (session.partnerId === id) sessions.delete(key);
     }
+    res.json({ ok: true });
+  });
+
+  // --- Persisted reward offers ---
+
+  app.get('/api/rewards', (_req, res) => {
+    res.json({
+      rewards: store.rewards
+        .slice()
+        .sort((a, b) => b.createdAt - a.createdAt),
+    });
+  });
+
+  app.get('/api/cloudkit/status', async (_req, res) => {
+    if (!fs.existsSync(CLOUDKIT_PEM_PATH)) {
+      res.status(500).json({
+        ok: false,
+        error: 'CloudKit server key PEM is missing.',
+      });
+      return;
+    }
+    const environments: Array<'production' | 'development'> =
+      CLOUDKIT_ENV === 'production'
+        ? ['production', 'development']
+        : ['development', 'production'];
+    const errors: string[] = [];
+    for (const environment of environments) {
+      try {
+        await cloudKitRequest('records/query', {
+          zoneID: { zoneName: '_defaultZone' },
+          query: { recordType: 'BlobReward' },
+          resultsLimit: 1,
+        }, environment);
+        res.json({ ok: true, container: CLOUDKIT_CONTAINER, environment });
+        return;
+      } catch (error) {
+        errors.push(`${environment}: ${error instanceof Error ? error.message : 'Unknown CloudKit error'}`);
+      }
+    }
+    res.status(502).json({
+      ok: false,
+      error: errors.join(' | ') || 'CloudKit server connection failed.',
+    });
+  });
+
+  app.post('/api/cloudkit/rewards/:id', requireAuth, async (req: AuthedRequest, res) => {
+    const session = req.authSession!;
+    const reward = store.rewards.find((item) => {
+      if (item.id !== req.params.id) return false;
+      return session.role === 'admin' || item.partnerId === session.partnerId;
+    });
+    if (!reward) {
+      res.status(404).json({ error: 'Reward not found.' });
+      return;
+    }
+    try {
+      const result = await cloudKitRequest('records/save', {
+        zoneID: { zoneName: '_defaultZone' },
+        records: [
+          {
+            recordName: `reward_${reward.id}`,
+            recordType: 'BlobReward',
+            fields: {
+              rewardId: { value: reward.id },
+              partnerId: { value: reward.partnerId },
+              partnerName: { value: reward.partnerName },
+              title: { value: reward.title },
+              description: { value: reward.description },
+              pointsCost: { value: reward.pointsCost },
+              category: { value: reward.category },
+              active: { value: reward.active ? 1 : 0 },
+              redemptionCount: { value: reward.redemptionCount },
+              createdAtMs: { value: reward.createdAt },
+            },
+          },
+        ],
+      });
+      res.json({ ok: true, result });
+    } catch (error) {
+      res.status(502).json({
+        ok: false,
+        error: error instanceof Error ? error.message : 'CloudKit save failed.',
+      });
+    }
+  });
+
+  app.post('/api/rewards', requireRole('partner'), (req: AuthedRequest, res) => {
+    const session = req.authSession!;
+    const partner = store.partners.find((item) => item.id === session.partnerId);
+    if (!partner) {
+      res.status(404).json({ error: 'Partner account not found.' });
+      return;
+    }
+
+    const body = req.body || {};
+    const title = typeof body.title === 'string' ? body.title.trim().slice(0, 60) : '';
+    const description = typeof body.description === 'string' ? body.description.trim().slice(0, 120) : '';
+    const pointsCost = Number(body.pointsCost);
+    const category = ['food', 'mobility', 'shopping', 'eco'].includes(body.category)
+      ? body.category
+      : 'eco';
+    const photoDataUrl =
+      typeof body.photoDataUrl === 'string' && body.photoDataUrl.startsWith('data:image/')
+        ? body.photoDataUrl.slice(0, 1_500_000)
+        : undefined;
+
+    if (!title || !Number.isFinite(pointsCost) || pointsCost < 5) {
+      res.status(400).json({ error: 'Invalid reward data.' });
+      return;
+    }
+
+    const reward: StoredReward = {
+      id: typeof body.id === 'string' && body.id ? body.id : `rew-${crypto.randomUUID()}`,
+      partnerId: partner.id,
+      partnerName: partner.businessName,
+      title,
+      description,
+      pointsCost: Math.min(10000, Math.round(pointsCost)),
+      category,
+      active: body.active !== false,
+      stockLimit: body.stockLimit ? Math.max(1, Math.round(Number(body.stockLimit))) : undefined,
+      photoDataUrl,
+      redemptionCount: 0,
+      createdAt: Number(body.createdAt) || Date.now(),
+    };
+    store.rewards.unshift(reward);
+    saveStore(store);
+    res.status(201).json({ reward });
+  });
+
+  app.patch('/api/rewards/:id', requireAuth, (req: AuthedRequest, res) => {
+    const session = req.authSession!;
+    const index = store.rewards.findIndex((reward) => {
+      if (reward.id !== req.params.id) return false;
+      return session.role === 'admin' || reward.partnerId === session.partnerId;
+    });
+    if (index < 0) {
+      res.status(404).json({ error: 'Reward not found.' });
+      return;
+    }
+
+    const current = store.rewards[index];
+    const body = req.body || {};
+    store.rewards[index] = {
+      ...current,
+      title: typeof body.title === 'string' ? body.title.trim().slice(0, 60) : current.title,
+      description: typeof body.description === 'string' ? body.description.trim().slice(0, 120) : current.description,
+      pointsCost: Number.isFinite(Number(body.pointsCost)) ? Math.min(10000, Math.max(5, Math.round(Number(body.pointsCost)))) : current.pointsCost,
+      category: ['food', 'mobility', 'shopping', 'eco'].includes(body.category) ? body.category : current.category,
+      active: typeof body.active === 'boolean' ? body.active : current.active,
+      stockLimit: body.stockLimit === undefined ? current.stockLimit : (body.stockLimit ? Math.max(1, Math.round(Number(body.stockLimit))) : undefined),
+      photoDataUrl:
+        typeof body.photoDataUrl === 'string' && body.photoDataUrl.startsWith('data:image/')
+          ? body.photoDataUrl.slice(0, 1_500_000)
+          : current.photoDataUrl,
+      redemptionCount: Number.isFinite(Number(body.redemptionCount)) ? Math.max(0, Math.round(Number(body.redemptionCount))) : current.redemptionCount,
+    };
+    saveStore(store);
+    res.json({ reward: store.rewards[index] });
+  });
+
+  app.delete('/api/rewards/:id', requireAuth, (req: AuthedRequest, res) => {
+    const session = req.authSession!;
+    const index = store.rewards.findIndex((reward) => {
+      if (reward.id !== req.params.id) return false;
+      return session.role === 'admin' || reward.partnerId === session.partnerId;
+    });
+    if (index < 0) {
+      res.status(404).json({ error: 'Reward not found.' });
+      return;
+    }
+    store.rewards.splice(index, 1);
+    saveStore(store);
     res.json({ ok: true });
   });
 

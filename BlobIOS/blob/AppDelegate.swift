@@ -23,6 +23,14 @@ final class CKAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCe
         ) { _ in
             NotificationCenter.default.post(name: .ckAccountDidChange, object: nil)
         }
+
+        NotificationCenter.default.addObserver(
+            forName: NSNotification.Name.CKAccountChanged,
+            object: nil,
+            queue: .main
+        ) { _ in
+            NotificationCenter.default.post(name: .ckAccountDidChange, object: nil)
+        }
         
         return true
     }

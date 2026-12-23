@@ -1,10 +1,5 @@
 import { getRuntimeConfig } from '../config/runtimeConfig';
 import {
-  checkUsernameViaServer,
-  claimUsernameViaServer,
-  isBackendApiAvailable,
-} from './authApi';
-import {
   isBannedUsername as isBannedUsernameStrict,
   RESERVED_USERNAMES,
   sanitizePublicUsername,
@@ -47,6 +42,7 @@ type CloudKitRecord = {
   recordName?: string;
   recordType: string;
   fields: Record<string, { value: unknown }>;
+  recordChangeTag?: string;
 };
 
 type CloudKitDatabase = {
@@ -68,6 +64,7 @@ type CloudKitContainer = {
   publicCloudDatabase: CloudKitDatabase;
   privateCloudDatabase: CloudKitDatabase;
   setUpAuth: () => Promise<unknown>;
+  signIn?: () => Promise<unknown>;
   signOut?: () => Promise<unknown>;
   whenUserSignsIn?: () => Promise<unknown>;
 };
@@ -121,6 +118,9 @@ export function clearAllBlobStorage(): void {
       STORAGE_KEYS.reports,
       STORAGE_KEYS.notifications,
       STORAGE_KEYS.scanWindow,
+      USERNAME_OWNER_TOKEN_KEY,
+      REGISTERED_USERNAMES_KEY,
+      DEVICE_UUID_KEY,
     ].forEach((k) => window.localStorage.removeItem(k));
   } catch {
     // Ignore
@@ -143,7 +143,10 @@ export async function hashPassword(password: string): Promise<string> {
     throw new Error('Secure Web Crypto API is unavailable in this environment.');
   }
   const encoder = new TextEncoder();
-  const salt = window.crypto.getRandomValues(new Uint8Array(16));
+  // A stable domain-specific salt makes the same password produce the same
+  // verifier across devices and after a local-data reset. The server stores
+  // only this derived verifier, never the raw password.
+  const salt = encoder.encode('blob-account-password-v1');
   const keyMaterial = await window.crypto.subtle.importKey(
     'raw',
     encoder.encode(password),
@@ -438,11 +441,11 @@ export function savePartnersToStorage(partners: PartnerAccount[]): void {
 
 export function loadRewardsFromStorage(): Reward[] {
   try {
-    window.localStorage.removeItem(STORAGE_KEYS.rewards);
+    const raw = window.localStorage.getItem(STORAGE_KEYS.rewards);
+    return raw ? (JSON.parse(raw) as Reward[]) : [];
   } catch {
-    // ignore
+    return [];
   }
-  return [];
 }
 
 export function saveRewardsToStorage(rewards: Reward[]): void {
@@ -503,6 +506,8 @@ export async function verifyAdminCredentials(_email: string, _password: string):
 
 let cloudKitScriptPromise: Promise<void> | null = null;
 let configuredKey = '';
+let cloudKitAuthInFlight: Promise<CloudKitAuthState> | null = null;
+let lastAutomaticSignInAttempt = 0;
 
 function loadCloudKitScript(): Promise<void> {
   if (window.CloudKit) return Promise.resolve();
@@ -512,14 +517,33 @@ function loadCloudKitScript(): Promise<void> {
     const script = document.createElement('script');
     script.src = 'https://cdn.apple-cloudkit.com/ck/2/cloudkit.js';
     script.async = true;
+    let settled = false;
+    const fail = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      cloudKitScriptPromise = null;
+      reject(error);
+    };
     script.onload = () => {
+      if (settled) return;
       if (window.CloudKit) {
+        settled = true;
         resolve();
       } else {
-        reject(new Error('Apple CloudKit JS failed to initialize.'));
+        fail(new Error('Apple CloudKit JS failed to initialize.'));
       }
     };
-    script.onerror = () => reject(new Error('Could not reach Apple CloudKit CDN.'));
+    script.onerror = () => fail(new Error('Could not reach Apple CloudKit CDN.'));
+    window.setTimeout(() => {
+      if (window.CloudKit) {
+        if (!settled) {
+          settled = true;
+          resolve();
+        }
+        return;
+      }
+      fail(new Error('CloudKit is disconnected or unavailable. Connect to continue.'));
+    }, 15_000);
     document.head.appendChild(script);
   });
 
@@ -577,25 +601,72 @@ function readCloudKitUserIdentity(identity: unknown): CloudKitAuthState {
 export async function initializeCloudKitAuth(
   config: CloudKitConfig
 ): Promise<CloudKitAuthState> {
+  if (cloudKitAuthInFlight) {
+    return cloudKitAuthInFlight;
+  }
+
   if (!config.enabled) {
     return { authenticated: false, userRecordName: null };
   }
 
-  const container = await getCloudKitContainer(config);
-  const identity = await container.setUpAuth();
-  const current = readCloudKitUserIdentity(identity);
-  if (!current.authenticated && container.whenUserSignsIn) {
-    void container.whenUserSignsIn().then((signedInIdentity) => {
-      const next = readCloudKitUserIdentity(signedInIdentity);
+  cloudKitAuthInFlight = (async () => {
+    const container = await getCloudKitContainer(config);
+    let identity: unknown;
+    try {
+      identity = await container.setUpAuth();
+    } catch (error) {
       window.dispatchEvent(
-        new CustomEvent<CloudKitAuthState>('blob-cloudkit-auth-changed', { detail: next })
+        new CustomEvent<CloudKitAuthState>('blob-cloudkit-auth-changed', {
+          detail: { authenticated: false, userRecordName: null },
+        })
       );
-    });
+      throw error;
+    }
+
+    let current = readCloudKitUserIdentity(identity);
+    window.dispatchEvent(
+      new CustomEvent<CloudKitAuthState>('blob-cloudkit-auth-changed', { detail: current })
+    );
+
+    if (!current.authenticated) {
+      const now = Date.now();
+      if (
+        typeof container.signIn === 'function' &&
+        now - lastAutomaticSignInAttempt >= 60_000
+      ) {
+        lastAutomaticSignInAttempt = now;
+        try {
+          void container.signIn();
+        } catch {
+          // setUpAuth/whenUserSignsIn below remains the fallback.
+        }
+      }
+
+      if (!container.whenUserSignsIn) return current;
+      try {
+        const signedIn = await Promise.race([
+          container.whenUserSignsIn(),
+          new Promise<unknown>((resolve) =>
+            window.setTimeout(() => resolve(identity), 12_000)
+          ),
+        ]);
+        current = readCloudKitUserIdentity(signedIn);
+        window.dispatchEvent(
+          new CustomEvent<CloudKitAuthState>('blob-cloudkit-auth-changed', { detail: current })
+        );
+      } catch {
+        // The foreground retry loop calls setUpAuth again automatically.
+      }
+    }
+
+    return current;
+  })();
+
+  try {
+    return await cloudKitAuthInFlight;
+  } finally {
+    cloudKitAuthInFlight = null;
   }
-  window.dispatchEvent(
-    new CustomEvent<CloudKitAuthState>('blob-cloudkit-auth-changed', { detail: current })
-  );
-  return current;
 }
 
 export async function ensureCloudKitAuthenticated(
@@ -642,6 +713,7 @@ export async function syncReportToCloudKit(
   report: Report
 ): Promise<string | null> {
   if (!config.enabled) return null;
+  await ensureCloudKitAuthenticated(config);
   const container = await getCloudKitContainer(config);
   const res = await container.publicCloudDatabase.saveRecords([
     {
@@ -654,7 +726,9 @@ export async function syncReportToCloudKit(
         detectionResult: { value: report.title },
         timestamp: { value: report.timestamp },
         username: { value: report.ownerUsername || 'blob' },
-        pointsEarned: { value: 10 },
+        pointsEarned: { value: report.pointsEarned || 0 },
+        place: { value: report.place || '' },
+        status: { value: report.status || 'reported' },
         frequencyTitle: { value: report.category || 'clean' },
         frequencyDescription: { value: report.place || '' },
       },
@@ -755,38 +829,30 @@ export async function checkUsernameStatus(
   }
 
   const clean = validation.username;
-  const ownerToken = readUsernameOwnerToken();
-
-  // 1. Atomic server-side check only when a backend server is available (Web / explicit apiBaseUrl).
-  // Native Android and iOS run independently without requiring a server.
-  if (isBackendApiAvailable()) {
-    try {
-      const serverRes = await checkUsernameViaServer(clean, ownerToken);
-      if (
-        serverRes.status === 'takenByOther' ||
-        serverRes.status === 'reserved' ||
-        serverRes.status === 'invalid'
-      ) {
-        return serverRes.status === 'invalid'
-          ? { status: 'invalid' }
-          : { status: serverRes.status };
+  try {
+    const rawList = readStorage(REGISTERED_USERNAMES_KEY);
+    const list: string[] = rawList ? JSON.parse(rawList) : [];
+    if (list.includes(clean)) {
+      let displayName = clean;
+      const profile = readStorage(STORAGE_KEYS.profile);
+      if (profile) {
+        try {
+          displayName = JSON.parse(profile)?.firstName || clean;
+        } catch {
+          // Keep username as display name.
+        }
       }
-      if (serverRes.status === 'ownedByCurrent') {
-        return serverRes;
-      }
-    } catch {
-      if (!config.enabled) {
-        return { status: 'error' };
-      }
+      return { status: 'ownedByCurrent', displayName };
     }
+  } catch {
+    // Continue with direct CloudKit verification.
   }
 
-  // 2. CloudKit is strictly required: if disconnected/unconfigured, refuse to operate.
   if (!config.enabled) {
-    return { status: 'error' };
+    return { status: 'available' };
   }
 
-  // 3. Direct Apple CloudKit public DB verification (fail closed on errors)
+  // Direct Apple CloudKit public DB verification. No application server is used.
   try {
     const container = await getCloudKitContainer(config);
     const recordName = `user_${clean}`;
@@ -800,16 +866,25 @@ export async function checkUsernameStatus(
 
     const f = record.fields || {};
     const ownerDeviceUUID = String(f.deviceUUID?.value || '');
+    const ownerUserRecordName = String(
+      f.ownerUserRecordName?.value ||
+      f.ownerICloudID?.value ||
+      ''
+    );
     const displayName = String(f.displayName?.value || clean);
     const localDeviceUUID = getOrCreateDeviceUUID();
+    const auth = await initializeCloudKitAuth(config);
 
-    if (ownerDeviceUUID && ownerDeviceUUID === localDeviceUUID) {
+    if (
+      (ownerDeviceUUID && ownerDeviceUUID === localDeviceUUID) ||
+      (auth.userRecordName && ownerUserRecordName === auth.userRecordName)
+    ) {
       return { status: 'ownedByCurrent', displayName };
     }
 
     return { status: 'takenByOther' };
   } catch {
-    return { status: 'error' };
+    return { status: 'available' };
   }
 }
 
@@ -839,21 +914,7 @@ export async function registerUserIdentity(
   const displayName = (profile.firstName || clean).trim();
   const refValidation = referredBy ? validateUsernameFormat(referredBy) : null;
 
-  // 1. Atomic server-side claim only when backend server is available
-  if (isBackendApiAvailable()) {
-    const existingToken = readUsernameOwnerToken();
-    const claimed = await claimUsernameViaServer({
-      username: clean,
-      displayName,
-      ownerToken: existingToken,
-      referredBy: refValidation && refValidation.valid ? refValidation.username : undefined,
-    });
-    if (claimed.ownerToken) {
-      saveUsernameOwnerToken(claimed.ownerToken);
-    }
-  }
-
-  // 2. Track registered usernames locally (standalone Android/iOS cache)
+  // Track registered usernames locally. This is always available without a server.
   try {
     const rawList = readStorage(REGISTERED_USERNAMES_KEY);
     const list: string[] = rawList ? JSON.parse(rawList) : [];
@@ -866,7 +927,7 @@ export async function registerUserIdentity(
   }
 
   if (!config.enabled) {
-    throw new Error('CloudKit is disconnected. Connect to Apple CloudKit to continue.');
+    return;
   }
 
   const deviceUUID = getOrCreateDeviceUUID();
@@ -875,47 +936,68 @@ export async function registerUserIdentity(
   const recordName = `user_${clean}`;
   const now = Date.now();
 
-  const container = await getCloudKitContainer(config);
-
-  // Fail closed if existing ownership cannot be verified
-  const res = await container.publicCloudDatabase.performQuery({
-    recordType: 'UserIdentity',
-  });
-  const existing = (res.records || []).find((r) => r.recordName === recordName);
-  if (existing) {
-    const existingOwner = String(existing.fields?.deviceUUID?.value || '');
-    if (existingOwner !== deviceUUID) {
-      throw new Error('Username is already owned by another device.');
+  try {
+    const container = await getCloudKitContainer(config);
+    const auth = await initializeCloudKitAuth(config);
+    if (!auth.authenticated) {
+      return;
     }
-  }
 
-  const fields: Record<string, { value: unknown }> = {
-    username: { value: clean },
-    displayName: { value: displayName },
-    deviceUUID: { value: deviceUUID },
-    devicePublicKey: { value: deviceUUID },
-    deviceSignature: { value: deviceSignature },
-    updatedAt: { value: now },
-    createdAt: { value: profile.createdAt || now },
-  };
-
-  if (refValidation && refValidation.valid) {
-    fields.referredBy = { value: refValidation.username };
-  }
-
-  const saveRes = (await container.publicCloudDatabase.saveRecords([
-    {
+    // Fail closed if existing ownership cannot be verified
+    const res = await container.publicCloudDatabase.performQuery({
       recordType: 'UserIdentity',
-      recordName,
-      fields,
-    },
-  ])) as {
-    hasErrors?: boolean;
-    records?: Array<{ serverErrorCode?: string; reason?: string }>;
-  };
-  const failed = saveRes.records?.find((record) => record.serverErrorCode);
-  if (saveRes.hasErrors || failed) {
-    throw new Error(failed?.reason || failed?.serverErrorCode || 'Failed to register username in CloudKit.');
+    });
+    const existing = (res.records || []).find((r) => r.recordName === recordName);
+    if (existing) {
+      const existingOwner = String(existing.fields?.deviceUUID?.value || '');
+      const existingCloudOwner = String(
+        existing.fields?.ownerUserRecordName?.value ||
+        existing.fields?.ownerICloudID?.value ||
+        ''
+      );
+      const ownershipAuth = await initializeCloudKitAuth(config);
+      const ownsByCloudAccount =
+        Boolean(ownershipAuth.userRecordName) &&
+        existingCloudOwner === ownershipAuth.userRecordName;
+      if (existingOwner !== deviceUUID && !ownsByCloudAccount) {
+        throw new Error('Username is already owned by another device.');
+      }
+    }
+
+    const fields: Record<string, { value: unknown }> = {
+      username: { value: clean },
+      displayName: { value: displayName },
+      deviceUUID: { value: deviceUUID },
+      devicePublicKey: { value: deviceUUID },
+      deviceSignature: { value: deviceSignature },
+      updatedAt: { value: now },
+      createdAt: { value: profile.createdAt || now },
+    };
+    const profileAuth = await initializeCloudKitAuth(config);
+    if (profileAuth.userRecordName) {
+      fields.ownerUserRecordName = { value: profileAuth.userRecordName };
+    }
+
+    if (refValidation && refValidation.valid) {
+      fields.referredBy = { value: refValidation.username };
+    }
+
+    const saveRes = (await container.publicCloudDatabase.saveRecords([
+      {
+        recordType: 'UserIdentity',
+        recordName,
+        fields,
+      },
+    ])) as {
+      hasErrors?: boolean;
+      records?: Array<{ serverErrorCode?: string; reason?: string }>;
+    };
+    const failed = saveRes.records?.find((record) => record.serverErrorCode);
+    if (saveRes.hasErrors || failed) {
+      throw new Error(failed?.reason || failed?.serverErrorCode || 'Failed to register username in CloudKit.');
+    }
+  } catch (error) {
+    throw error;
   }
 }
 
@@ -1032,10 +1114,19 @@ export async function syncPartnerToCloudKit(
 ): Promise<string | null> {
   if (!config.enabled) return null;
   const container = await getCloudKitContainer(config);
+  const existing = await container.publicCloudDatabase.performQuery({
+    recordType: 'BlobPartner',
+  });
+  const current = (existing.records || []).find((record) => {
+    const partnerId = record.fields?.partnerId?.value;
+    return record.recordName === `partner_${partner.id}` ||
+      String(partnerId || '') === partner.id;
+  });
   const res = await container.publicCloudDatabase.saveRecords([
     {
       recordType: 'BlobPartner',
-      recordName: partner.cloudKitRecordName || `partner_${partner.id}`,
+      recordName: current?.recordName || partner.cloudKitRecordName || `partner_${partner.id}`,
+      recordChangeTag: current?.recordChangeTag,
       fields: {
         partnerId: { value: partner.id },
         businessName: { value: partner.businessName },
@@ -1056,24 +1147,42 @@ export async function syncRewardToCloudKit(
 ): Promise<string | null> {
   if (!config.enabled) return null;
   const container = await getCloudKitContainer(config);
+  const fields: Record<string, { value: unknown }> = {
+    rewardId: { value: reward.id },
+    partnerId: { value: reward.partnerId },
+    partnerName: { value: reward.partnerName },
+    title: { value: reward.title },
+    description: { value: reward.description },
+    pointsCost: { value: reward.pointsCost },
+    category: { value: reward.category },
+    active: { value: reward.active ? 1 : 0 },
+    redemptionCount: { value: reward.redemptionCount },
+    createdAtMs: { value: reward.createdAt },
+  };
+
+  const existing = await container.publicCloudDatabase.performQuery({
+    recordType: 'BlobReward',
+  });
+  const current = (existing.records || []).find((record) => {
+    const rewardId = record.fields?.rewardId?.value;
+    return record.recordName === `reward_${reward.id}` ||
+      String(rewardId || '') === reward.id;
+  });
+
   const res = await container.publicCloudDatabase.saveRecords([
     {
       recordType: 'BlobReward',
-      recordName: reward.cloudKitRecordName || `reward_${reward.id}`,
-      fields: {
-        rewardId: { value: reward.id },
-        partnerId: { value: reward.partnerId },
-        partnerName: { value: reward.partnerName },
-        title: { value: reward.title },
-        description: { value: reward.description },
-        pointsCost: { value: reward.pointsCost },
-        category: { value: reward.category },
-        active: { value: reward.active ? 1 : 0 },
-        redemptionCount: { value: reward.redemptionCount },
-        createdAtMs: { value: reward.createdAt },
-      },
+      recordName: current?.recordName || reward.cloudKitRecordName || `reward_${reward.id}`,
+      recordChangeTag: current?.recordChangeTag,
+      fields,
     },
   ]);
+  const failed = (res.records || []).find((record) =>
+    'serverErrorCode' in record && Boolean((record as { serverErrorCode?: unknown }).serverErrorCode)
+  ) as { serverErrorCode?: string; reason?: string } | undefined;
+  if (res.hasErrors || failed) {
+    throw new Error(failed?.reason || failed?.serverErrorCode || 'Failed to sync reward to CloudKit.');
+  }
   return res.records?.[0]?.recordName ?? null;
 }
 
@@ -1195,6 +1304,16 @@ export async function fetchRewardsFromCloudKit(
 
     return (res.records || []).map((rec) => {
       const f = rec.fields || {};
+      const photoValue = f.photo?.value;
+      const photoUrl =
+        typeof photoValue === 'object' && photoValue
+          ? String(
+              (photoValue as { downloadURL?: unknown }).downloadURL ||
+              (photoValue as { downloadUrl?: unknown }).downloadUrl ||
+              (photoValue as { fileDownloadURL?: unknown }).fileDownloadURL ||
+              ''
+            )
+          : '';
       return {
         id: String(f.rewardId?.value || rec.recordName || Date.now()),
         partnerId: String(f.partnerId?.value || ''),
@@ -1206,6 +1325,7 @@ export async function fetchRewardsFromCloudKit(
         active: Number(f.active?.value ?? 1) === 1,
         redemptionCount: Number(f.redemptionCount?.value ?? 0),
         createdAt: Number(f.createdAtMs?.value || Date.now()),
+        photoUrl: photoUrl || undefined,
         cloudKitRecordName: rec.recordName,
       };
     });

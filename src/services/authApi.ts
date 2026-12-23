@@ -1,6 +1,6 @@
 import { getRuntimeConfig } from '../config/runtimeConfig';
 import { isNativeCapacitor } from '../utils/platform';
-import type { PartnerAccount, PartnerCategory, PartnerStatus, PortalSession } from '../types';
+import type { PartnerAccount, PartnerCategory, PartnerStatus, PortalSession, Reward } from '../types';
 
 // Portal Bearer token is held strictly in JS memory (never localStorage or sessionStorage).
 let inMemoryPortalToken: string | null = null;
@@ -72,10 +72,10 @@ export async function fetchAuthStatus(): Promise<AuthStatusResponse> {
 }
 
 export async function fetchCurrentPortalSession(): Promise<PortalSession | null> {
-  if (!inMemoryPortalToken) return null;
   const res = await fetch(apiUrl('/api/auth/me'), {
     method: 'GET',
     headers: buildAuthHeaders(),
+    credentials: 'include',
   });
   if (!res.ok) {
     inMemoryPortalToken = null;
@@ -92,6 +92,7 @@ export async function claimInitialAdminAccount(
   const res = await fetch(apiUrl('/api/auth/admin/setup'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
     body: JSON.stringify({ email, password }),
   });
   const data = await parseJsonSafe<AuthSuccessResponse>(res);
@@ -106,6 +107,7 @@ export async function loginAdmin(email: string, password: string): Promise<AuthS
   const res = await fetch(apiUrl('/api/auth/admin/login'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
     body: JSON.stringify({ email, password }),
   });
   const data = await parseJsonSafe<AuthSuccessResponse>(res);
@@ -126,6 +128,7 @@ export async function registerPartnerAccount(input: {
   const res = await fetch(apiUrl('/api/auth/partner/register'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
     body: JSON.stringify(input),
   });
   const data = await parseJsonSafe<AuthSuccessResponse>(res);
@@ -140,6 +143,7 @@ export async function loginPartner(email: string, password: string): Promise<Aut
   const res = await fetch(apiUrl('/api/auth/partner/login'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
     body: JSON.stringify({ email, password }),
   });
   const data = await parseJsonSafe<AuthSuccessResponse>(res);
@@ -158,6 +162,7 @@ export async function logoutPortalSession(): Promise<void> {
     await fetch(apiUrl('/api/auth/logout'), {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}` },
+      credentials: 'include',
     });
   } catch {
     // Token already cleared from memory
@@ -200,6 +205,82 @@ export async function deleteAdminPartner(partnerId: string): Promise<void> {
   if (!res.ok) {
     const data = await parseJsonSafe<{ error?: string }>(res);
     throw new Error(data.error || 'Failed to delete partner.');
+  }
+}
+
+export async function fetchServerRewards(): Promise<Reward[]> {
+  const res = await fetch(apiUrl('/api/rewards'), {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+  });
+  const data = await parseJsonSafe<{ rewards?: Reward[] }>(res);
+  if (!res.ok) throw new Error(data.error || 'Failed to load rewards.');
+  return Array.isArray(data.rewards) ? data.rewards : [];
+}
+
+export async function createServerReward(reward: Reward): Promise<Reward> {
+  const res = await fetch(apiUrl('/api/rewards'), {
+    method: 'POST',
+    credentials: 'include',
+    headers: buildAuthHeaders(),
+    body: JSON.stringify(reward),
+  });
+  const data = await parseJsonSafe<{ reward?: Reward; error?: string }>(res);
+  if (!res.ok || !data.reward) throw new Error(data.error || 'Failed to save reward.');
+  return data.reward;
+}
+
+export async function updateServerReward(reward: Reward): Promise<Reward> {
+  const res = await fetch(apiUrl(`/api/rewards/${encodeURIComponent(reward.id)}`), {
+    method: 'PATCH',
+    credentials: 'include',
+    headers: buildAuthHeaders(),
+    body: JSON.stringify(reward),
+  });
+  const data = await parseJsonSafe<{ reward?: Reward; error?: string }>(res);
+  if (!res.ok || !data.reward) throw new Error(data.error || 'Failed to update reward.');
+  return data.reward;
+}
+
+export async function deleteServerReward(rewardId: string): Promise<void> {
+  const res = await fetch(apiUrl(`/api/rewards/${encodeURIComponent(rewardId)}`), {
+    method: 'DELETE',
+    credentials: 'include',
+    headers: buildAuthHeaders(),
+  });
+  if (!res.ok) {
+    const data = await parseJsonSafe<{ error?: string }>(res);
+    throw new Error(data.error || 'Failed to delete reward.');
+  }
+}
+
+export async function fetchCloudKitServerStatus(): Promise<{
+  ok: boolean;
+  container?: string;
+  environment?: string;
+  error?: string;
+}> {
+  const res = await fetch(apiUrl('/api/cloudkit/status'), {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+  });
+  return parseJsonSafe<{
+    ok: boolean;
+    container?: string;
+    environment?: string;
+    error?: string;
+  }>(res);
+}
+
+export async function syncServerRewardToCloudKit(rewardId: string): Promise<void> {
+  const res = await fetch(apiUrl(`/api/cloudkit/rewards/${encodeURIComponent(rewardId)}`), {
+    method: 'POST',
+    credentials: 'include',
+    headers: buildAuthHeaders(),
+  });
+  const data = await parseJsonSafe<{ ok?: boolean; error?: string }>(res);
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'Failed to sync reward to CloudKit.');
   }
 }
 

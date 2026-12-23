@@ -101,6 +101,8 @@ export type Reward = {
   category: RewardCategory;
   active: boolean;
   stockLimit?: number;
+  photoDataUrl?: string;
+  photoUrl?: string;
   redemptionCount: number;
   createdAt: number;
   cloudKitRecordName?: string;

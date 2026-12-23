@@ -132,7 +132,24 @@ struct OnboardingView: View {
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }
 
-            let status = await CloudKitService.shared.checkUsernameStatus(name)
+            let status = await withTaskGroup(
+                of: UsernameStatus.self,
+                returning: UsernameStatus.self
+            ) { group in
+                group.addTask {
+                    await CloudKitService.shared.checkUsernameStatus(name)
+                }
+                group.addTask {
+                    try? await Task.sleep(for: .seconds(8))
+                    return .error("CloudKit nu răspunde momentan. Verificarea se reîncearcă automat.")
+                }
+
+                if let first = await group.next() {
+                    group.cancelAll()
+                    return first
+                }
+                return .error("CloudKit nu răspunde momentan.")
+            }
             guard !Task.isCancelled else { return }
 
             await MainActor.run {
@@ -260,6 +277,11 @@ struct OnboardingView: View {
             }
             .foregroundStyle(Color(uiColor: .label))
             .tint(Color(uiColor: .systemGreen))
+            .onChange(of: cloudKit.iCloudStatus) { _, status in
+                if status == .available, !username.isEmpty {
+                    checkUsernameAvailability(username)
+                }
+            }
             .onAppear {
                 if firstName.isEmpty {
                     let stored = UserDefaults.standard.string(forKey: "firstName") ?? savedFirstName
@@ -268,6 +290,13 @@ struct OnboardingView: View {
                 if username.isEmpty {
                     let stored = UserDefaults.standard.string(forKey: "username") ?? savedUsername
                     if !stored.isEmpty { username = stored }
+                } else if cloudKit.iCloudStatus == .available {
+                    Task {
+                        _ = await attemptAccountRecovery()
+                        if !didFinishOnboarding {
+                            checkUsernameAvailability(username)
+                        }
+                    }
                 }
             }
         }

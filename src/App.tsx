@@ -34,6 +34,7 @@ import {
   loadPartnersFromStorage,
   loadPersistedState,
   loadPortalSession,
+  loadRewardsFromStorage,
   loadRedemptionsFromStorage,
   saveAppearanceToStorage,
   saveCloudKitConfig,
@@ -46,6 +47,7 @@ import {
   saveReportsToStorage,
   saveRewardsToStorage,
   signOutBlobStorage,
+  signOutCloudKit,
   syncPartnerToCloudKit,
   syncProfileToCloudKit,
   syncRedemptionToCloudKit,
@@ -53,12 +55,18 @@ import {
   syncRewardToCloudKit,
   testCloudKitConnection,
   validateUsernameFormat,
+  initializeCloudKitAuth,
 } from './services/cloudkit';
 import {
+  createServerReward,
+  deleteServerReward,
   deleteAdminPartner,
   fetchAdminPartners,
+  fetchCurrentPortalSession,
+  fetchServerRewards,
   logoutPortalSession,
   updateAdminPartnerStatus,
+  updateServerReward,
 } from './services/authApi';
 import { Onboarding } from './components/Onboarding';
 import { ScanView } from './components/ScanView';
@@ -152,7 +160,7 @@ export default function App() {
 
   // Rewards, Partners & Desktop Portal state
   const [partners, setPartners] = useState<PartnerAccount[]>(() => loadPartnersFromStorage());
-  const [rewards, setRewards] = useState<Reward[]>([]);
+  const [rewards, setRewards] = useState<Reward[]>(() => loadRewardsFromStorage());
   const [redemptions, setRedemptions] = useState<RewardRedemption[]>(() =>
     loadRedemptionsFromStorage()
   );
@@ -175,6 +183,15 @@ export default function App() {
     window.addEventListener('blob-modal-overlay-change', onModalChange);
     return () => window.removeEventListener('blob-modal-overlay-change', onModalChange);
   }, []);
+
+  useEffect(() => {
+    if (!portalActive || portalSession) return;
+    void fetchCurrentPortalSession()
+      .then((session) => {
+        if (session) setPortalSession(session);
+      })
+      .catch(() => {});
+  }, [portalActive, portalSession]);
 
   useEffect(() => {
     if (!isNativeIOS) return;
@@ -200,6 +217,7 @@ export default function App() {
   } | null>(null);
   const [dialog, setDialog] = useState<DialogConfig | null>(null);
   const [activeSheet, setActiveSheet] = useState<ActiveSheet>(null);
+  const [scanUploadProgress, setScanUploadProgress] = useState(0);
 
   useEffect(() => {
     const onPopState = () => {
@@ -241,6 +259,34 @@ export default function App() {
   // Sync community reports & partner rewards from Apple CloudKit JS when configured.
   // The user app remains blocked whenever CloudKit is disabled or unreachable.
   useEffect(() => {
+    let cancelled = false;
+    const loadServerRewards = () => {
+      void fetchServerRewards()
+        .then((serverRewards) => {
+          if (cancelled) return;
+          setRewards((current) => {
+            const merged = new Map(serverRewards.map((reward) => [reward.id, reward]));
+            for (const reward of current) {
+              if (!merged.has(reward.id)) merged.set(reward.id, reward);
+            }
+            const next = Array.from(merged.values()).sort(
+              (a, b) => b.createdAt - a.createdAt
+            );
+            saveRewardsToStorage(next);
+            return next;
+          });
+        })
+        .catch(() => {});
+    };
+    loadServerRewards();
+    const interval = window.setInterval(loadServerRewards, 5000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [cloudKitRetryTick]);
+
+  useEffect(() => {
     if (!cloudKitConfig.enabled) {
       setSyncState('local');
       return;
@@ -255,10 +301,22 @@ export default function App() {
         if (cancelled) return;
         setCommunityReports(fetchedReports);
         saveCommunityReportsToStorage(fetchedReports);
-        if (fetchedRewards.length > 0) {
-          setRewards(fetchedRewards);
-          saveRewardsToStorage(fetchedRewards);
-        }
+        setRewards((current) => {
+          const merged = new Map(current.map((reward) => [reward.id, reward]));
+          for (const reward of fetchedRewards) {
+            const local = merged.get(reward.id);
+            merged.set(reward.id, {
+              ...reward,
+              photoDataUrl: local?.photoDataUrl || reward.photoDataUrl,
+              photoUrl: reward.photoUrl || local?.photoUrl,
+            });
+          }
+          const next = Array.from(merged.values()).sort(
+            (a, b) => b.createdAt - a.createdAt
+          );
+          saveRewardsToStorage(next);
+          return next;
+        });
         setSyncState('synced');
       })
       .catch((err) => {
@@ -269,6 +327,47 @@ export default function App() {
       cancelled = true;
     };
   }, [cloudKitConfig, cloudKitRetryTick]);
+
+  useEffect(() => {
+    if (!cloudKitConfig.enabled) return;
+
+    let stopped = false;
+    let running = false;
+
+    const reconnectAutomatically = async () => {
+      if (stopped || running || document.visibilityState === 'hidden') return;
+      running = true;
+      setSyncState((current) => current === 'synced' ? current : 'connecting');
+      try {
+        const auth = await initializeCloudKitAuth(cloudKitConfig);
+        if (!auth.authenticated) {
+          setSyncState('connecting');
+          return;
+        }
+        await testCloudKitConnection(cloudKitConfig);
+        setCloudKitRetryTick((tick) => tick + 1);
+      } catch {
+        setSyncState('error');
+      } finally {
+        running = false;
+      }
+    };
+
+    void reconnectAutomatically();
+    const interval = window.setInterval(reconnectAutomatically, 10_000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void reconnectAutomatically();
+    };
+    window.addEventListener('online', reconnectAutomatically);
+    document.addEventListener('visibilitychange', onVisible);
+
+    return () => {
+      stopped = true;
+      window.clearInterval(interval);
+      window.removeEventListener('online', reconnectAutomatically);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [cloudKitConfig]);
 
   const handleRetryCloudKit = () => {
     const refreshed = loadCloudKitConfig();
@@ -422,7 +521,6 @@ export default function App() {
     }
     const cleanUser = validation.username;
 
-    // Do not persist password hashes in client-side localStorage.
     const profile = {
       firstName: cleanName,
       username: cleanUser,
@@ -432,7 +530,7 @@ export default function App() {
       createdAt: Date.now(),
     };
 
-    // Atomically claim the username on the server before completing onboarding.
+    // The username identity is claimed in Apple CloudKit before onboarding completes.
     try {
       if (cloudKitConfig.enabled) setSyncState('connecting');
       await syncProfileToCloudKit(cloudKitConfig, profile);
@@ -459,7 +557,7 @@ export default function App() {
       saveReportsToStorage([]);
     }
 
-    saveProfileToStorage(profile);
+    saveProfileToStorage({ ...profile, passwordHash: '' });
     setName(cleanName);
     setUsername(cleanUser);
     setPasswordHash('');
@@ -540,10 +638,12 @@ export default function App() {
     const updated = [newReport, ...reports];
     setReports(updated);
     saveReportsToStorage(updated);
-    setPendingCapture(null);
 
     if (cloudKitConfig.enabled) {
       setSyncState('connecting');
+      setScanUploadProgress(10);
+      await new Promise((resolve) => window.setTimeout(resolve, 120));
+      setScanUploadProgress(70);
       try {
         const recName = await syncReportToCloudKit(cloudKitConfig, newReport);
         if (recName) {
@@ -553,14 +653,21 @@ export default function App() {
           setReports(withRecord);
           saveReportsToStorage(withRecord);
         }
+        setScanUploadProgress(100);
         setSyncState('synced');
+        await new Promise((resolve) => window.setTimeout(resolve, 350));
+        setPendingCapture(null);
+        setScanUploadProgress(0);
         showAlert('Blob', t.savedCloudKit);
         return;
       } catch {
         setSyncState('error');
+        setScanUploadProgress(100);
       }
     }
 
+    setPendingCapture(null);
+    setScanUploadProgress(0);
     showAlert('Blob', t.saved);
   };
 
@@ -663,6 +770,16 @@ export default function App() {
     setRewards(next);
     saveRewardsToStorage(next);
 
+    try {
+      await createServerReward(created);
+    } catch (error) {
+      showAlert(
+        'Blob',
+        error instanceof Error ? error.message : 'The reward could not be saved on the server.'
+      );
+      return;
+    }
+
     if (cloudKitConfig.enabled) {
       setSyncState('connecting');
       try {
@@ -686,6 +803,16 @@ export default function App() {
     setRewards(next);
     saveRewardsToStorage(next);
 
+    try {
+      await updateServerReward(updated);
+    } catch (error) {
+      showAlert(
+        'Blob',
+        error instanceof Error ? error.message : 'The reward could not be updated on the server.'
+      );
+      return;
+    }
+
     if (cloudKitConfig.enabled) {
       setSyncState('connecting');
       try {
@@ -702,6 +829,15 @@ export default function App() {
     const next = rewards.filter((r) => r.id !== rewardId);
     setRewards(next);
     saveRewardsToStorage(next);
+
+    try {
+      await deleteServerReward(rewardId);
+    } catch (error) {
+      showAlert(
+        'Blob',
+        error instanceof Error ? error.message : 'The reward could not be deleted on the server.'
+      );
+    }
 
     if (cloudKitConfig.enabled && target?.cloudKitRecordName) {
       setSyncState('connecting');
@@ -1013,16 +1149,7 @@ export default function App() {
         className="relative flex h-full w-full max-w-[440px] flex-col overflow-hidden"
         style={{ backgroundColor: isNativeMapActive ? 'transparent' : colors.bg }}
       >
-        {!cloudKitConfig.enabled || syncState !== 'synced' ? (
-          <CloudKitRequiredView
-            language={language}
-            colors={colors}
-            configured={cloudKitConfig.enabled}
-            connecting={cloudKitConfig.enabled && syncState === 'connecting'}
-            onRetry={handleRetryCloudKit}
-            onOpenPortal={() => navigatePortal(true)}
-          />
-        ) : !onboarded ? (
+        {!onboarded ? (
           <div className="no-scrollbar h-full overflow-y-auto">
             <Onboarding
               name={name}
@@ -1121,6 +1248,7 @@ export default function App() {
                           label: t.signOut,
                           variant: 'destructive',
                           onPress: () => {
+                            void signOutCloudKit(cloudKitConfig).catch(() => {});
                             signOutBlobStorage();
                             setOnboarded(false);
                             setTab('scan');
@@ -1157,8 +1285,10 @@ export default function App() {
               )}
             </main>
 
-            {/* Sticky lightweight 4-tab bar on Android (replaces heavy glisse liquid glass slider for smooth 60fps) */}
-            {!isNativeIOS && isAndroidDevice() && (
+            {/* Lightweight sticky 4-tab bar on Android and iOS web builds.
+                It avoids the Glisse tab-bar gesture implementation in mobile WebViews/Safari,
+                where native iOS WKWebView may not deliver item changes reliably. */}
+            {!isNativeIOS && (isAndroidDevice() || isIOSDevice()) && (
               <nav
                 aria-label={language === 'ro' ? 'Navigare principală' : 'Primary navigation'}
                 className="pointer-events-auto fixed bottom-0 left-0 right-0 z-[1100] flex items-center justify-around border-t"
@@ -1238,7 +1368,7 @@ export default function App() {
             )}
 
             {/* Floating Glisse Liquid Glass 4-Tab Bar (Scan · Map · Rewards · Profile) — hidden on native iOS and Android */}
-            {!isNativeIOS && !isAndroidDevice() && (
+            {!isNativeIOS && !isAndroidDevice() && !isIOSDevice() && (
             <div className="blob-tabbar-dock">
               <TabBar
                 aria-label={language === 'ro' ? 'Navigare principală' : 'Primary navigation'}
@@ -1381,6 +1511,8 @@ export default function App() {
               language={language}
               colors={colors}
               isDark={isDark}
+              saving={scanUploadProgress > 0 && scanUploadProgress < 100}
+              uploadProgress={scanUploadProgress}
               onSave={handleSaveReport}
               onClose={() => setPendingCapture(null)}
             />

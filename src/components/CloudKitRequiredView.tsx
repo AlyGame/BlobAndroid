@@ -24,6 +24,29 @@ export function CloudKitRequiredView({
   const isRo = language === 'ro';
   const showDesktopPortalLink = !isNativeCapacitor() && Boolean(onOpenPortal);
 
+  if (connecting) {
+    return (
+      <div
+        className="flex min-h-full w-full flex-col items-center justify-center px-6 py-10 text-center"
+        style={{ backgroundColor: colors.bg, color: colors.text }}
+      >
+        <img
+          src={getAssetUrl('assets/blob-logo.png')}
+          alt="Blob"
+          className="h-16 w-16 rounded-[18px] object-contain opacity-90"
+        />
+        <RefreshCw
+          size={30}
+          className="mt-7 animate-spin"
+          style={{ color: GREEN }}
+        />
+        <h1 className="mt-5 text-[21px] font-bold">
+          {isRo ? 'Se verifică CloudKit...' : 'Checking CloudKit connection...'}
+        </h1>
+      </div>
+    );
+  }
+
   return (
     <div
       className="flex min-h-full w-full flex-col items-center justify-center px-6 py-10 text-center"

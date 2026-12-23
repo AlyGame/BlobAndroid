@@ -4,9 +4,11 @@
 //
 
 import UIKit
+import Foundation
 import Vision
 import CoreML
 import AVFoundation
+import ZIPFoundation
 
 /// Sfaturi ecologice și instrucțiuni practice de colectare separată
 struct RecyclingAdvice: Identifiable, Hashable, Codable {
@@ -78,12 +80,8 @@ final class MachineLearning {
         if fileManager.fileExists(atPath: modelURL.appendingPathComponent("coremldata.bin").path) { return modelURL }
         try? fileManager.removeItem(at: modelURL)
         try fileManager.createDirectory(at: modelURL, withIntermediateDirectories: true)
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
-        process.arguments = ["-oq", archiveURL.path, "-d", modelURL.deletingLastPathComponent().path]
-        try process.run()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0, fileManager.fileExists(atPath: modelURL.appendingPathComponent("coremldata.bin").path) else {
+        try FileManager.default.unzipItem(at: archiveURL, to: modelURL.deletingLastPathComponent())
+        guard fileManager.fileExists(atPath: modelURL.appendingPathComponent("coremldata.bin").path) else {
             throw NSError(domain: "WasteModel", code: 2, userInfo: [NSLocalizedDescriptionKey: "Bundled litter model could not be installed"])
         }
         return modelURL

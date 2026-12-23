@@ -59,6 +59,25 @@ type Props = {
 
 type Section = 'rewards' | 'redemptions';
 
+async function readAndResizeRewardPhoto(file: File): Promise<string> {
+  const source = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    image.src = source;
+    await image.decode();
+    const scale = Math.min(1, 1024 / Math.max(image.naturalWidth, image.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Image processing unavailable');
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', 0.78);
+  } finally {
+    URL.revokeObjectURL(source);
+  }
+}
+
 export function PartnerDashboard({
   session,
   partner,
@@ -86,6 +105,7 @@ export function PartnerDashboard({
   const [stockLimit, setStockLimit] = useState('');
   const [category, setCategory] = useState<RewardCategory>('food');
   const [active, setActive] = useState(true);
+  const [photoDataUrl, setPhotoDataUrl] = useState('');
   const [saving, setSaving] = useState(false);
 
   // Delete confirmation Dialog state
@@ -134,6 +154,7 @@ export function PartnerDashboard({
     setStockLimit('');
     setCategory('food');
     setActive(true);
+    setPhotoDataUrl('');
     setModalOpen(true);
   };
 
@@ -145,6 +166,7 @@ export function PartnerDashboard({
     setStockLimit(reward.stockLimit ? String(reward.stockLimit) : '');
     setCategory(reward.category);
     setActive(reward.active);
+    setPhotoDataUrl(reward.photoDataUrl || reward.photoUrl || '');
     setModalOpen(true);
   };
 
@@ -167,6 +189,7 @@ export function PartnerDashboard({
           stockLimit: parsedStock,
           category,
           active,
+          photoDataUrl: photoDataUrl || undefined,
         });
       } else {
         await onCreateReward({
@@ -178,6 +201,7 @@ export function PartnerDashboard({
           stockLimit: parsedStock,
           category,
           active,
+          photoDataUrl: photoDataUrl || undefined,
         });
       }
       setModalOpen(false);
@@ -570,6 +594,36 @@ export function PartnerDashboard({
               maxLength={120}
               style={{ maxWidth: '100%' }}
             />
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-[12.5px] font-medium" style={{ color: colors.secondary }}>
+              {language === 'ro' ? 'Poză ofertă' : 'Reward photo'}
+            </label>
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              className="block w-full rounded-[12px] border px-3 py-2 text-[13px]"
+              style={{
+                color: colors.text,
+                borderColor: colors.border,
+                backgroundColor: isDark ? '#242426' : '#FFFFFF',
+              }}
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (!file) return;
+                void readAndResizeRewardPhoto(file)
+                  .then(setPhotoDataUrl)
+                  .catch(() => setPhotoDataUrl(''));
+              }}
+            />
+            {photoDataUrl && (
+              <img
+                src={photoDataUrl}
+                alt={title || 'Reward'}
+                className="mt-2 h-[140px] w-full rounded-[14px] object-cover"
+              />
+            )}
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">

@@ -10,6 +10,25 @@
 		9E4BD22F3000E1FA007E461F /* blob.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = blob.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
+/* Begin XCRemoteSwiftPackageReference section */
+		9E4BD2503000E1FA007E461F /* XCRemoteSwiftPackageReference "ZIPFoundation" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/weichsel/ZIPFoundation.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 0.9.19;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		9E4BD2513000E1FA007E461F /* ZIPFoundation */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 9E4BD2503000E1FA007E461F /* XCRemoteSwiftPackageReference "ZIPFoundation" */;
+			productName = ZIPFoundation;
+		};
+/* End XCSwiftPackageProductDependency section */
+
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
 		9E23C58A300D63D200044E10 /* Exceptions for "blob" folder in "blob" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
@@ -78,6 +97,7 @@
 			);
 			name = blob;
 			packageProductDependencies = (
+				9E4BD2513000E1FA007E461F /* ZIPFoundation */,
 			);
 			productName = blob;
 			productReference = 9E4BD22F3000E1FA007E461F /* blob.app */;
@@ -110,6 +130,9 @@
 			);
 			mainGroup = 9E4BD2263000E1FA007E461F;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				9E4BD2503000E1FA007E461F /* XCRemoteSwiftPackageReference "ZIPFoundation" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 9E4BD2303000E1FA007E461F /* Products */;
 			projectDirPath = "";
